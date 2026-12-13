@@ -2,7 +2,8 @@ name: Binance Copy-Trade Monitor (Aoying & Xingchen)
 
 on:
   schedule:
-    # GitHub Actions 支持的最高频率：每 5 分钟巡检一次
+    # GitHub Actions 平台最小 cron 调度间隔为 5 分钟；
+    # 配合任务内 --loops 5 --interval 60（每 60 秒轮询 1 次、连续 5 轮），实现真正的每 1 分钟高频监控
     - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
@@ -28,7 +29,7 @@ concurrency:
 jobs:
   monitor-and-notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
 
     steps:
       - name: Checkout repository
@@ -68,10 +69,15 @@ jobs:
         run: |
           mkdir -p .monitor_state
           TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_notify }}" = "true" ]; then
-            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.force_notify }}" = "true" ]; then
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops 1
+            else
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 1
+            fi
           else
-            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify
+            # 定时任务模式：单次唤醒内连续 5 轮、每 60 秒扫描一次，实现 1 分钟级实时推送
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 5 --interval 60
           fi
 
       - name: Save deduplication state

@@ -846,7 +846,9 @@ def main() -> None:
     parser.add_argument("--notify", action="store_true", help="检测到新成交/平仓/持仓变化时发送推送")
     parser.add_argument("--force-notify", action="store_true", help="强制立即推送一次完整实时看板（用于测试绑定或手动查盘）")
     parser.add_argument("--dry-run", action="store_true", help="试运行模式，不写入状态文件")
-    parser.add_argument("--watch", type=int, default=0, help="本地持续轮询间隔秒数（0 表示仅单次执行）")
+    parser.add_argument("--watch", type=int, default=0, help="本地无限轮询间隔秒数（0 表示不无限循环）")
+    parser.add_argument("--loops", type=int, default=1, help="单次启动执行的轮询次数（配合 GitHub Actions 突破 5 分钟 cron 限制，默认 1）")
+    parser.add_argument("--interval", type=int, default=60, help="多次轮询之间的间隔秒数（默认 60 秒）")
     args = parser.parse_args()
 
     keys = [k.strip().lower() for k in args.traders.split(",") if k.strip()]
@@ -855,29 +857,41 @@ def main() -> None:
         parser.error(f"未知的交易员标识: {invalid}，支持: {list(TRADERS.keys())}")
 
     state_path = Path(args.state_file)
-    if args.watch <= 0:
-        sys.exit(
-            run_once(
-                trader_keys=keys,
-                state_path=state_path,
-                notify=args.notify,
-                force_notify=args.force_notify,
-                dry_run=args.dry_run,
-            )
-        )
+    if args.watch > 0:
+        while True:
+            try:
+                run_once(
+                    trader_keys=keys,
+                    state_path=state_path,
+                    notify=args.notify,
+                    force_notify=args.force_notify,
+                    dry_run=args.dry_run,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ERROR] 轮询异常: {exc}", flush=True)
+            time.sleep(args.watch)
 
-    while True:
+    loops = max(1, args.loops)
+    last_code = 0
+    for idx in range(1, loops + 1):
+        if loops > 1:
+            print(f"\n[LOOP {idx}/{loops}] 开始第 {idx} 轮巡检（北京时间 {bj_now().strftime('%H:%M:%S')}）...", flush=True)
+        # 多轮循环中仅第一轮允许 force_notify，避免连续重复强推
+        round_force = args.force_notify if idx == 1 else False
         try:
-            run_once(
+            last_code = run_once(
                 trader_keys=keys,
                 state_path=state_path,
                 notify=args.notify,
-                force_notify=args.force_notify,
+                force_notify=round_force,
                 dry_run=args.dry_run,
             )
         except Exception as exc:  # noqa: BLE001
-            print(f"[ERROR] 轮询异常: {exc}", flush=True)
-        time.sleep(args.watch)
+            print(f"[ERROR] 第 {idx} 轮巡检异常: {exc}", flush=True)
+            last_code = 1
+        if idx < loops:
+            time.sleep(max(1, args.interval))
+    sys.exit(last_code)
 
 
 if __name__ == "__main__":
