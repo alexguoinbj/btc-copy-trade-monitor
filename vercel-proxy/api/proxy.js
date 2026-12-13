@@ -27,7 +27,11 @@ export default async function handler(req, res) {
     forwardPath = `/bapi/${sub}${qs ? `?${qs}` : ""}`;
   }
 
-  if (!forwardPath.startsWith("/bapi/futures/v1/friendly/future/copy-trade/")) {
+  const allowedPrefixes = [
+    "/bapi/futures/v1/friendly/future/copy-trade/",
+    "/bapi/futures/v1/friendly/future/spot-copy-trade/",
+  ];
+  if (!allowedPrefixes.some((p) => forwardPath.startsWith(p))) {
     return res.status(404).json({ code: "404", message: "Route not allowed", path: forwardPath });
   }
 

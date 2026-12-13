@@ -51,11 +51,19 @@ TRADERS: dict[str, dict[str, str]] = {
         "key": "aoying",
         "label": "熬鹰资本",
         "pid": "5075281354358777856",
+        "mode": "futures",
     },
     "xingchen": {
         "key": "xingchen",
         "label": "Btc星辰",
         "pid": "4751838302089254401",
+        "mode": "futures",
+    },
+    "yanchi": {
+        "key": "yanchi",
+        "label": "颜驰Bit",
+        "pid": "4904389786671504128",
+        "mode": "spot",
     },
 }
 
@@ -328,6 +336,88 @@ class BinanceCopyTradeClient:
             )
         segs.sort(key=lambda x: x["closed_ms"] or x["opened_ms"])
         return segs
+
+    def fetch_spot_detail(self, pid: str) -> dict[str, Any]:
+        res = self._request_json(
+            "GET",
+            "/bapi/futures/v1/friendly/future/spot-copy-trade/lead-portfolio/detail",
+            pid=pid,
+            params={"portfolioId": pid},
+        )
+        d = res.get("data") or {}
+        return {
+            "nickname": d.get("nickname") or "",
+            "status": d.get("status") or "",
+            "position_show": bool(d.get("positionShow", False)),
+            "margin_balance": float(d.get("walletBalanceAmount") or 0.0),
+            "aum_amount": float(d.get("aumAmount") or 0.0),
+            "copier_count": d.get("currentCopyCount"),
+            "num_of_holdings": int(d.get("numOfHoldings") or 0),
+        }
+
+    def fetch_spot_orders(self, pid: str, max_pages: int = 2) -> list[dict[str, Any]]:
+        raw_list: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            res = self._request_json(
+                "POST",
+                "/bapi/futures/v1/friendly/future/spot-copy-trade/lead-portfolio/get-trade-history-by-page",
+                pid=pid,
+                json_body={"portfolioId": pid, "pageNumber": page, "pageSize": 50},
+            )
+            data = res.get("data") or {}
+            chunk = data.get("list") or []
+            total = int(data.get("total") or 0)
+            raw_list.extend(chunk)
+            if not chunk or total <= page * 50:
+                break
+            time.sleep(0.25)
+
+        entries = []
+        seen_keys: set[str] = set()
+        for o in raw_list:
+            sym = o.get("symbol") or ""
+            if not sym:
+                continue
+            side = (o.get("side") or "").upper()
+            action = "现货买入" if side == "BUY" else ("现货卖出" if side == "SELL" else side or "其他")
+            order_time = int(o.get("time") or 0)
+            qty = float(o.get("executed") or 0.0)
+            avg_price = float(o.get("price") or 0.0)
+            notional = float(o.get("totalAmount") or (qty * avg_price))
+            key = f"{order_time}|{sym}|{action}|{o.get('price')}|{o.get('executed')}|{o.get('totalAmount')}"
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            entries.append(
+                {
+                    "key": key,
+                    "order_time": order_time,
+                    "time_bj": bj_str(order_time),
+                    "symbol": sym,
+                    "action": action,
+                    "position_side": "SPOT",
+                    "side": side,
+                    "type": o.get("role") or "",
+                    "qty": qty,
+                    "avg_price": avg_price,
+                    "notional": round(notional, 2),
+                    "fill_pnl": 0.0,
+                }
+            )
+        entries.sort(key=lambda x: x["order_time"])
+        return entries
+
+    def fetch_spot_coin_pref(self, pid: str) -> list[dict[str, Any]]:
+        try:
+            res = self._request_json(
+                "GET",
+                "/bapi/futures/v1/friendly/future/spot-copy-trade/lead-portfolio/coin-preference",
+                pid=pid,
+                params={"portfolioId": pid, "timeRange": "90D"},
+            )
+            return ((res.get("data") or {}).get("data") or [])[:5]
+        except Exception:  # noqa: BLE001
+            return []
 
 
 def diff_positions(prev_list: list[dict[str, Any]], cur_list: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -645,7 +735,7 @@ def build_report(
     if has_events:
         title = "🚨 带单异动 | " + " / ".join(event_tags[:3])
     elif force_notify:
-        title = f"📡 熬鹰 & 星辰带单实时看板 ({now_str[5:16]})"
+        title = f"📡 币安带单实时看板 ({now_str[5:16]})"
     else:
         title = f"☕ 带单监控巡检无新动作 ({now_str[5:16]})"
 
@@ -654,21 +744,28 @@ def build_report(
     for idx, snap in enumerate(snapshots):
         label = snap["label"]
         pid = snap["pid"]
-        link = f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}"
+        mode = snap.get("mode", "futures")
+        link = (
+            f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}?isSpot=true"
+            if mode == "spot"
+            else f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}"
+        )
+        mode_tag = "现货带单" if mode == "spot" else "合约带单"
         md.append("")
         if idx > 0:
             md.append("---")
             md.append("")
         if snap.get("error"):
-            md.append(f"### ⚠️ {label}（抓取异常）")
+            md.append(f"### ⚠️ {label}（{mode_tag}·抓取异常）")
             md.append(f"- 错误详情：`{snap['error']}`")
             continue
 
         detail = snap["detail"]
         vis_txt = "🟢 公开持仓" if detail["position_show"] else "🔒 已隐藏当前持仓（通过实时成交追踪）"
-        md.append(f"### 👤 [{label}]({link})（{vis_txt}）")
+        md.append(f"### 👤 [{label}]({link})（{mode_tag}｜{vis_txt}）")
+        bal_label = "带单余额" if mode == "spot" else "带单保证金"
         md.append(
-            f"- **带单保证金**：`{fmt_notional(detail['margin_balance'])}` ｜ "
+            f"- **{bal_label}**：`{fmt_notional(detail['margin_balance'])}` ｜ "
             f"**跟单总规模(AUM)**：`{fmt_notional(detail['aum_amount'])}`"
         )
 
@@ -684,7 +781,7 @@ def build_report(
             agg_list = aggregate_orders(new_orders)
             md.append(f"- 🔥 **新增实时成交（共 {len(new_orders)} 笔拆单，聚合为 {len(agg_list)} 组动作）**：")
             for g in agg_list:
-                icon = "🟢" if "开多" in g["action"] else ("🔴" if "开空" in g["action"] else "🟡")
+                icon = "🟢" if ("开多" in g["action"] or "买入" in g["action"]) else ("🔴" if ("开空" in g["action"] or "卖出" in g["action"]) else "🟡")
                 pnl_part = f" ｜ 已实现盈亏 `{fmt_u(g['total_pnl'])}`" if abs(g["total_pnl"]) > 1e-6 else ""
                 md.append(
                     f"  - {icon} **{g['action']} `{g['symbol']}`** ｜ 均价 `{fmt_price(g['weighted_avg_price'])}` ｜ "
@@ -692,7 +789,7 @@ def build_report(
                     f"{pnl_part} ｜ `{g['last_time_bj']}`"
                 )
 
-        # 2. 本次新增已平仓结算段
+        # 2. 本次新增已平仓结算段（仅合约）
         new_segs = snap["new_segments"]
         if new_segs:
             md.append(f"- 🏁 **新增完整平仓结算（{len(new_segs)} 段）**：")
@@ -705,8 +802,16 @@ def build_report(
                     f"盈亏 **`{fmt_u(s['closing_pnl'])}`** (`{s['roi'] * 100:+.2f}%`) ｜ `{s['closed_bj']}`"
                 )
 
-        # 3. 公开持仓或推算在途持仓快照
-        if detail["position_show"] and snap["positions"]:
+        # 3. 持仓/资产偏好快照
+        if mode == "spot":
+            holdings_cnt = detail.get("num_of_holdings", 0)
+            prefs = snap.get("coin_pref") or []
+            pref_str = " / ".join(f"{c['asset']} {float(c['volume']):.1f}%" for c in prefs[:4])
+            if pref_str:
+                md.append(f"- 🪙 **现货持仓概况**：共持有 `{holdings_cnt}` 个币种 ｜ 近90天偏好：`{pref_str}`")
+            else:
+                md.append(f"- 🪙 **现货持仓概况**：共持有 `{holdings_cnt}` 个币种")
+        elif detail["position_show"] and snap["positions"]:
             md.append(f"- 📌 **当前公开实盘持仓（{len(snap['positions'])} 个）**：")
             for p in snap["positions"]:
                 md.append(
@@ -783,18 +888,27 @@ def run_once(
         meta = TRADERS[tk]
         pid = meta["pid"]
         label = meta["label"]
+        mode = meta.get("mode", "futures")
+        coin_pref: list[dict[str, Any]] = []
         try:
-            detail = client.fetch_detail(pid)
-            positions = client.fetch_positions(pid)
-            orders = client.fetch_orders(pid, lookback_hours=168, max_pages=3)
-            segments = client.fetch_segments(pid, lookback_days=30)
+            if mode == "spot":
+                detail = client.fetch_spot_detail(pid)
+                positions = []
+                orders = client.fetch_spot_orders(pid, max_pages=2)
+                segments = []
+                coin_pref = client.fetch_spot_coin_pref(pid)
+            else:
+                detail = client.fetch_detail(pid)
+                positions = client.fetch_positions(pid)
+                orders = client.fetch_orders(pid, lookback_hours=168, max_pages=3)
+                segments = client.fetch_segments(pid, lookback_days=30)
         except Exception as exc:  # noqa: BLE001
             any_fetch_error = True
             print(f"[ERROR] {label} ({pid}) 抓取失败: {exc}", flush=True)
-            snapshots.append({"key": tk, "label": label, "pid": pid, "error": str(exc)})
+            snapshots.append({"key": tk, "label": label, "pid": pid, "mode": mode, "error": str(exc)})
             continue
 
-        inferred = infer_open_positions(orders, segments)
+        inferred = [] if mode == "spot" else infer_open_positions(orders, segments)
         prev = traders_state.get(tk)
 
         if prev is None:
@@ -834,10 +948,12 @@ def run_once(
                 "key": tk,
                 "label": label,
                 "pid": pid,
+                "mode": mode,
                 "detail": detail,
                 "positions": positions,
                 "orders": orders,
                 "segments": segments,
+                "coin_pref": coin_pref,
                 "inferred_positions": inferred,
                 "baseline_init": baseline_init,
                 "new_orders": new_orders,
@@ -891,12 +1007,12 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
 
-    parser = argparse.ArgumentParser(description="熬鹰资本 & Btc星辰 币安带单实时监控")
+    parser = argparse.ArgumentParser(description="熬鹰资本 & Btc星辰 & 颜驰Bit 币安带单实时监控")
     parser.add_argument(
         "--traders",
         type=str,
-        default="aoying,xingchen",
-        help="要监控的交易员列表，逗号分隔（可选: aoying, xingchen）",
+        default="aoying,xingchen,yanchi",
+        help="要监控的交易员列表，逗号分隔（可选: aoying, xingchen, yanchi）",
     )
     parser.add_argument(
         "--state-file",
