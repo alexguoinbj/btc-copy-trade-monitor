@@ -59,12 +59,6 @@ TRADERS: dict[str, dict[str, str]] = {
         "pid": "4751838302089254401",
         "mode": "futures",
     },
-    "yanchi": {
-        "key": "yanchi",
-        "label": "颜驰Bit",
-        "pid": "4904389786671504128",
-        "mode": "spot",
-    },
 }
 
 
@@ -1007,12 +1001,12 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
 
-    parser = argparse.ArgumentParser(description="熬鹰资本 & Btc星辰 & 颜驰Bit 币安带单实时监控")
+    parser = argparse.ArgumentParser(description="熬鹰资本 & Btc星辰 币安带单实时监控")
     parser.add_argument(
         "--traders",
         type=str,
-        default="aoying,xingchen,yanchi",
-        help="要监控的交易员列表，逗号分隔（可选: aoying, xingchen, yanchi）",
+        default="aoying,xingchen",
+        help="要监控的交易员列表，逗号分隔（可选: aoying, xingchen）",
     )
     parser.add_argument(
         "--state-file",

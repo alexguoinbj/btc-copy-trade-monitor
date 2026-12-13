@@ -1,4 +1,4 @@
-name: Binance Copy-Trade Monitor (Aoying, Xingchen & Yanchi)
+name: Binance Copy-Trade Monitor (Aoying & Xingchen)
 
 on:
   schedule:
@@ -13,9 +13,9 @@ on:
         default: true
         type: boolean
       traders:
-        description: "监控对象（逗号分隔: aoying,xingchen,yanchi）"
+        description: "监控对象（逗号分隔: aoying,xingchen）"
         required: false
-        default: "aoying,xingchen,yanchi"
+        default: "aoying,xingchen"
         type: string
 
 permissions:
@@ -71,7 +71,7 @@ jobs:
           BARK_CALL: ${{ secrets.BARK_CALL }}
         run: |
           mkdir -p .monitor_state
-          TRADERS="${{ inputs.traders || 'aoying,xingchen,yanchi' }}"
+          TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ inputs.force_notify }}" = "true" ]; then
               python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops 1
