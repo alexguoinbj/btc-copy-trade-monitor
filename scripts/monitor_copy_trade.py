@@ -18,6 +18,9 @@
 - DINGTALK_WEBHOOK_URL: 可选，钉钉群机器人 Webhook URL
 - DINGTALK_SECRET     : 可选，钉钉群机器人加签密钥（SEC...）
 - DINGTALK_KEYWORD    : 可选，钉钉群机器人自定义关键词
+- BARK_URL            : 可选，iPhone Bark 推送地址（如 https://api.day.app/你的Key/）
+- BARK_LEVEL          : 可选，Bark 提醒级别（默认 timeSensitive 穿透专注模式，可选 critical 穿透静音）
+- BARK_CALL           : 可选，设为 1 时触发 30 秒持续响铃（仅真实交易异动时响铃）
 """
 
 from __future__ import annotations
@@ -456,8 +459,30 @@ def infer_open_positions(orders: list[dict[str, Any]], segments: list[dict[str, 
     return inferred
 
 
-def send_notifications(title: str, markdown_body: str) -> list[str]:
-    """与 eagle_radar 同款的多渠道消息推送（PushPlus / Server酱 / 企业微信 / 钉钉）。"""
+def _strip_markdown(md_text: str) -> str:
+    """将 Markdown 精简为适合 iPhone 锁屏弹窗阅读的纯文本。"""
+    import re
+
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", md_text)
+    text = text.replace("**", "").replace("`", "").replace("---", "")
+    lines = [ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()]
+    return "\n".join(lines)[:2000]
+
+
+def _normalize_bark_endpoint(raw_url: str) -> str:
+    """兼容用户直接粘贴的任意 Bark 地址格式（带默认后缀、末尾斜杠或纯 Key）。"""
+    raw = raw_url.strip()
+    if not raw.startswith(("http://", "https://")):
+        return f"https://api.day.app/{raw.strip('/')}"
+    parsed = urllib.parse.urlparse(raw)
+    segs = [s for s in parsed.path.split("/") if s]
+    if not segs:
+        return raw.rstrip("/")
+    return f"{parsed.scheme}://{parsed.netloc}/{segs[0]}"
+
+
+def send_notifications(title: str, markdown_body: str, is_urgent: bool = False) -> list[str]:
+    """多渠道消息推送（PushPlus / Server酱 / 企业微信 / 钉钉 / iPhone Bark）。"""
     sent: list[str] = []
 
     pushplus_token = os.getenv("PUSHPLUS_TOKEN", "").strip()
@@ -550,6 +575,30 @@ def send_notifications(title: str, markdown_body: str) -> list[str]:
                 print(f"[WARN] 钉钉 Webhook 返回异常 ({js.get('errcode')}): {js.get('errmsg')}", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] 钉钉 Webhook 推送失败: {exc}", flush=True)
+
+    bark_raw = os.getenv("BARK_URL", "").strip()
+    if bark_raw:
+        try:
+            bark_endpoint = _normalize_bark_endpoint(bark_raw)
+            bark_level = os.getenv("BARK_LEVEL", "timeSensitive").strip() or "timeSensitive"
+            payload: dict[str, Any] = {
+                "title": title[:100],
+                "body": _strip_markdown(markdown_body),
+                "group": "币安带单监控",
+                "level": bark_level,
+                "url": "https://www.binance.com/zh-CN/copy-trading/lead-details/5075281354358777856",
+            }
+            if is_urgent and os.getenv("BARK_CALL", "").strip() == "1":
+                payload["call"] = "1"
+            r = requests.post(bark_endpoint, json=payload, timeout=15)
+            r.raise_for_status()
+            js = r.json()
+            if js.get("code") == 200:
+                sent.append("Bark(OK)")
+            else:
+                print(f"[WARN] Bark 返回非200 ({js.get('code')}): {js.get('message')}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] Bark 推送失败: {exc}", flush=True)
 
     return sent
 
@@ -802,13 +851,13 @@ def run_once(
 
     if notify or force_notify:
         if has_events or force_notify:
-            channels = send_notifications(title, md_body)
+            channels = send_notifications(title, md_body, is_urgent=has_events)
             if channels:
                 print(f"[NOTIFY] 推送成功: {', '.join(channels)}", flush=True)
             else:
                 print(
                     "[NOTIFY] 未检测到推送渠道环境变量（请配置 PUSHPLUS_TOKEN / SERVERCHAN_SENDKEY / "
-                    "WECOM_WEBHOOK_URL / DINGTALK_WEBHOOK_URL 任一）。",
+                    "WECOM_WEBHOOK_URL / DINGTALK_WEBHOOK_URL / BARK_URL 任一）。",
                     flush=True,
                 )
         else:

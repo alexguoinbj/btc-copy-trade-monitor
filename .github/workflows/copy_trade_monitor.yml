@@ -66,6 +66,9 @@ jobs:
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
           DINGTALK_KEYWORD: ${{ secrets.DINGTALK_KEYWORD }}
+          BARK_URL: ${{ secrets.BARK_URL }}
+          BARK_LEVEL: ${{ secrets.BARK_LEVEL }}
+          BARK_CALL: ${{ secrets.BARK_CALL }}
         run: |
           mkdir -p .monitor_state
           TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
