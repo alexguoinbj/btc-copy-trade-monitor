@@ -460,11 +460,11 @@ def infer_open_positions(orders: list[dict[str, Any]], segments: list[dict[str, 
 
 
 def _strip_markdown(md_text: str) -> str:
-    """将 Markdown 精简为适合 iPhone 锁屏弹窗阅读的纯文本。"""
+    """将 Markdown 精简为适合 iPhone 锁屏弹窗阅读的纯文本，保留不同用户间的 --- 分割线。"""
     import re
 
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", md_text)
-    text = text.replace("**", "").replace("`", "").replace("---", "")
+    text = text.replace("**", "").replace("`", "")
     lines = [ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()]
     return "\n".join(lines)[:2000]
 
@@ -641,12 +641,14 @@ def build_report(
 
     md: list[str] = [f"## 🦅 币安带单监控看板（北京时间 `{now_str}`）"]
 
-    for snap in snapshots:
+    for idx, snap in enumerate(snapshots):
         label = snap["label"]
         pid = snap["pid"]
         link = f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}"
         md.append("")
-        md.append(f"---")
+        if idx > 0:
+            md.append("---")
+            md.append("")
         if snap.get("error"):
             md.append(f"### ⚠️ {label}（抓取异常）")
             md.append(f"- 错误详情：`{snap['error']}`")
