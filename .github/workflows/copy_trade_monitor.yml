@@ -1,0 +1,82 @@
+name: Binance Copy-Trade Monitor (Aoying & Xingchen)
+
+on:
+  schedule:
+    # GitHub Actions 支持的最高频率：每 5 分钟巡检一次
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: "强制立即推送一次完整实时看板（用于测试微信/钉钉绑定或随时查盘）"
+        required: false
+        default: true
+        type: boolean
+      traders:
+        description: "监控对象（逗号分隔: aoying,xingchen）"
+        required: false
+        default: "aoying,xingchen"
+        type: string
+
+permissions:
+  contents: read
+
+# 防止定时任务排队重叠导致去重缓存读写冲突
+concurrency:
+  group: copy-trade-monitor-state
+  cancel-in-progress: false
+
+jobs:
+  monitor-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore deduplication state
+        uses: actions/cache/restore@v4
+        with:
+          path: .monitor_state
+          key: copy-trade-state-${{ github.run_id }}
+          restore-keys: |
+            copy-trade-state-
+
+      - name: Poll Binance Copy-Trading & Push Alerts
+        env:
+          # 反 451 地区封锁（二选一配置即可：自定义香港/新加坡反代域名，或 HTTP/SOCKS5 代理）
+          BINANCE_BASE_URL: ${{ secrets.BINANCE_BASE_URL }}
+          BINANCE_PROXY_TOKEN: ${{ secrets.BINANCE_PROXY_TOKEN }}
+          BINANCE_PROXY: ${{ secrets.BINANCE_PROXY }}
+          # 推送渠道（与 eagle_radar 完全同款，任配其一或多个同时推送）
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          DINGTALK_KEYWORD: ${{ secrets.DINGTALK_KEYWORD }}
+        run: |
+          mkdir -p .monitor_state
+          TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_notify }}" = "true" ]; then
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify
+          else
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify
+          fi
+
+      - name: Save deduplication state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .monitor_state
+          key: copy-trade-state-${{ github.run_id }}

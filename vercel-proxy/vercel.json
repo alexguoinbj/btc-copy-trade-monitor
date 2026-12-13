@@ -1,0 +1,9 @@
+{
+  "regions": ["hkg1"],
+  "rewrites": [
+    {
+      "source": "/bapi/(.*)",
+      "destination": "/api/proxy?__bapi_path=$1"
+    }
+  ]
+}
