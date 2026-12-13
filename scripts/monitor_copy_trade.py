@@ -460,13 +460,23 @@ def infer_open_positions(orders: list[dict[str, Any]], segments: list[dict[str, 
 
 
 def _strip_markdown(md_text: str) -> str:
-    """将 Markdown 精简为适合 iPhone 锁屏弹窗阅读的纯文本，保留不同用户间的 --- 分割线。"""
+    """将 Markdown 精简为适合 iPhone 锁屏弹窗阅读的纯文本，保留空行分段与 --- 分割线。"""
     import re
 
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", md_text)
     text = text.replace("**", "").replace("`", "")
-    lines = [ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()]
-    return "\n".join(lines)[:2000]
+    out_lines: list[str] = []
+    prev_blank = True
+    for raw_ln in text.splitlines():
+        ln = raw_ln.lstrip("# ").strip()
+        if not ln:
+            if not prev_blank:
+                out_lines.append("")
+                prev_blank = True
+            continue
+        out_lines.append(ln)
+        prev_blank = False
+    return "\n".join(out_lines).strip()[:2000]
 
 
 def _normalize_bark_endpoint(raw_url: str) -> str:
