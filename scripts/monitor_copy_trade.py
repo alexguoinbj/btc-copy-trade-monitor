@@ -52,12 +52,16 @@ TRADERS: dict[str, dict[str, str]] = {
         "label": "熬鹰资本",
         "pid": "5075281354358777856",
         "mode": "futures",
+        "square_username": "god_of_trader_tony",
+        "square_uid": "n70e1z_XTlTlnAgaR6wqOw",
     },
     "xingchen": {
         "key": "xingchen",
         "label": "Btc星辰",
         "pid": "4751838302089254401",
         "mode": "futures",
+        "square_username": "btc7873",
+        "square_uid": "ZCZBFHnlDBlFH8hCGIgANw",
     },
 }
 
@@ -413,6 +417,45 @@ class BinanceCopyTradeClient:
         except Exception:  # noqa: BLE001
             return []
 
+    def fetch_square_posts(self, square_uid: str, pid: str = "") -> list[dict[str, Any]]:
+        """拉取币安广场指定作者的最新 20 条动态（公开接口，无需登录）。"""
+        if not square_uid:
+            return []
+        res = self._request_json(
+            "GET",
+            "/bapi/composite/v2/friendly/pgc/content/queryUserProfilePageContentsWithFilter",
+            pid=pid or square_uid,
+            params={"targetSquareUid": square_uid, "timeOffset": -1, "filterType": "ALL"},
+        )
+        contents = (res.get("data") or {}).get("contents") or []
+        posts: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for c in contents:
+            post_id = str(c.get("id") or "").strip()
+            if not post_id or post_id in seen:
+                continue
+            seen.add(post_id)
+            create_ms = int(c.get("createTime") or 0)
+            title = (c.get("title") or "").strip()
+            raw_body = (c.get("bodyTextOnly") or c.get("body") or "").strip()
+            clean_body = " ".join(raw_body.split())
+            images = c.get("imageList") or []
+            web_link = c.get("webLink") or f"https://www.binance.com/zh-CN/square/post/{post_id}"
+            posts.append(
+                {
+                    "id": post_id,
+                    "create_ms": create_ms,
+                    "time_bj": bj_str(create_ms),
+                    "is_pinned": bool(c.get("isStickyToTop", False)),
+                    "title": title,
+                    "body": clean_body,
+                    "image_count": len(images),
+                    "web_link": web_link,
+                }
+            )
+        posts.sort(key=lambda x: x["create_ms"])
+        return posts
+
 
 def diff_positions(prev_list: list[dict[str, Any]], cur_list: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """比对公开实盘持仓变化（忽略标记价格与未实现浮盈波动，仅比较币种+方向+持仓量）。"""
@@ -575,7 +618,12 @@ def _normalize_bark_endpoint(raw_url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}/{segs[0]}"
 
 
-def send_notifications(title: str, markdown_body: str, is_urgent: bool = False) -> list[str]:
+def send_notifications(
+    title: str,
+    markdown_body: str,
+    is_urgent: bool = False,
+    bark_link: str = "",
+) -> list[str]:
     """多渠道消息推送（PushPlus / Server酱 / 企业微信 / 钉钉 / iPhone Bark）。"""
     sent: list[str] = []
 
@@ -680,7 +728,7 @@ def send_notifications(title: str, markdown_body: str, is_urgent: bool = False) 
                 "body": _strip_markdown(markdown_body),
                 "group": "币安带单监控",
                 "level": bark_level,
-                "url": "https://www.binance.com/zh-CN/copy-trading/lead-details/5075281354358777856",
+                "url": bark_link or "https://www.binance.com/zh-CN/copy-trading/lead-details/5075281354358777856",
             }
             if is_urgent and os.getenv("BARK_CALL", "").strip() == "1":
                 payload["call"] = "1"
@@ -701,21 +749,26 @@ def build_report(
     now_str: str,
     snapshots: list[dict[str, Any]],
     force_notify: bool,
-) -> tuple[bool, str, str]:
-    """生成消息标题与 Markdown 正文，并返回 (has_events, title, markdown_body)。"""
+) -> tuple[bool, str, str, str]:
+    """生成消息标题、Markdown 正文与优先跳转链接，返回 (has_events, title, markdown_body, primary_url)。"""
     event_tags: list[str] = []
     has_events = False
+    primary_url = ""
 
     for snap in snapshots:
-        if snap.get("error") or snap.get("baseline_init"):
+        if snap.get("error"):
             continue
         label = snap["label"]
         new_orders = snap["new_orders"]
         new_segs = snap["new_segments"]
+        new_posts = snap.get("new_posts") or []
         pos_diff = snap["pos_diff"]
         pos_changed = bool(pos_diff["opened"] or pos_diff["closed"] or pos_diff["changed"])
-        if new_orders or new_segs or pos_changed:
+
+        if not snap.get("baseline_init") and (new_orders or new_segs or pos_changed):
             has_events = True
+            if not primary_url:
+                primary_url = f"https://www.binance.com/zh-CN/copy-trading/lead-details/{snap['pid']}"
             if new_orders:
                 agg = aggregate_orders(new_orders)
                 top = agg[-1]
@@ -726,12 +779,18 @@ def build_report(
             else:
                 event_tags.append(f"{label}:持仓变动")
 
+        if new_posts:
+            has_events = True
+            event_tags.append(f"{label}:发新帖")
+            if not primary_url:
+                primary_url = new_posts[-1]["web_link"]
+
     if has_events:
-        title = "🚨 带单异动 | " + " / ".join(event_tags[:3])
+        title = "🚨 币安动态 | " + " / ".join(event_tags[:3])
     elif force_notify:
-        title = f"📡 币安带单实时看板 ({now_str[5:16]})"
+        title = f"📡 币安带单与广场实时看板 ({now_str[5:16]})"
     else:
-        title = f"☕ 带单监控巡检无新动作 ({now_str[5:16]})"
+        title = f"☕ 监控巡检无新动作 ({now_str[5:16]})"
 
     md: list[str] = [f"## 🦅 币安带单监控看板（北京时间 `{now_str}`）"]
 
@@ -796,6 +855,18 @@ def build_report(
                     f"盈亏 **`{fmt_u(s['closing_pnl'])}`** (`{s['roi'] * 100:+.2f}%`) ｜ `{s['closed_bj']}`"
                 )
 
+        # 2.5 本次新增币安广场帖子
+        new_posts = snap.get("new_posts") or []
+        if new_posts:
+            md.append(f"- 📝 **新增币安广场发帖（{len(new_posts)} 条）**：")
+            for post in new_posts:
+                img_tag = f" [含{post['image_count']}图]" if post["image_count"] > 0 else ""
+                snippet = f"{post['title']} — {post['body']}" if post["title"] else post["body"]
+                snippet = (snippet[:260] + "...") if len(snippet) > 260 else snippet
+                md.append(
+                    f"  - 📢 `{post['time_bj']}`{img_tag}：{snippet}（[查看原帖]({post['web_link']})）"
+                )
+
         # 3. 持仓/资产偏好快照
         if mode == "spot":
             holdings_cnt = detail.get("num_of_holdings", 0)
@@ -845,7 +916,16 @@ def build_report(
                 f"｜ 盈亏 **`{fmt_u(last_s['closing_pnl'])}`** (`{last_s['roi'] * 100:+.2f}%`)"
             )
 
-    return has_events, title, "\n".join(md)
+        if not new_posts and snap.get("posts"):
+            non_pinned = [p for p in snap["posts"] if not p.get("is_pinned")]
+            latest_p = non_pinned[-1] if non_pinned else snap["posts"][-1]
+            snippet = f"{latest_p['title']} — {latest_p['body']}" if latest_p["title"] else latest_p["body"]
+            snippet = (snippet[:90] + "...") if len(snippet) > 90 else snippet
+            md.append(
+                f"- 💬 **最新广场动态**：`{latest_p['time_bj']}` {snippet}（[原帖]({latest_p['web_link']})）"
+            )
+
+    return has_events, title, "\n".join(md), primary_url
 
 
 def load_state(state_path: Path) -> dict[str, Any]:
@@ -903,6 +983,16 @@ def run_once(
             continue
 
         inferred = [] if mode == "spot" else infer_open_positions(orders, segments)
+
+        # 独立抓取币安广场帖子（容错隔离：广场接口偶发抖动不影响带单监控主流程）
+        square_uid = meta.get("square_uid", "")
+        posts: list[dict[str, Any]] = []
+        if square_uid:
+            try:
+                posts = client.fetch_square_posts(square_uid, pid=pid)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[WARN] {label} 币安广场帖子抓取失败（跳过本轮广场检测）: {exc}", flush=True)
+
         prev = traders_state.get(tk)
 
         if prev is None:
@@ -920,6 +1010,13 @@ def run_once(
             new_segments = [s for s in segments if s["id"] not in prev_seg_ids]
             pos_diff = diff_positions(prev_positions, positions)
 
+        # 广场帖子独立判断是否首次初始化基线，防止老缓存升级时把历史 20 条旧帖全部误报为新帖
+        if prev is None or "post_ids" not in prev:
+            new_posts: list[dict[str, Any]] = []
+        else:
+            prev_post_ids = set(prev.get("post_ids") or [])
+            new_posts = [p for p in posts if p["id"] not in prev_post_ids]
+
         # 更新并裁剪状态集合，防止缓存无限膨胀
         merged_order_keys = list(dict.fromkeys((prev.get("order_keys") if prev else []) or []))
         for o in orders:
@@ -929,12 +1026,17 @@ def run_once(
         for s in segments:
             if s["id"] not in merged_seg_ids:
                 merged_seg_ids.append(s["id"])
+        merged_post_ids = list(dict.fromkeys((prev.get("post_ids") if prev else []) or []))
+        for p in posts:
+            if p["id"] not in merged_post_ids:
+                merged_post_ids.append(p["id"])
 
         traders_state[tk] = {
             "updated_at_bj": now_str,
             "positions": positions,
             "order_keys": merged_order_keys[-600:],
             "segment_ids": merged_seg_ids[-300:],
+            "post_ids": merged_post_ids[-200:],
         }
 
         snapshots.append(
@@ -947,11 +1049,13 @@ def run_once(
                 "positions": positions,
                 "orders": orders,
                 "segments": segments,
+                "posts": posts,
                 "coin_pref": coin_pref,
                 "inferred_positions": inferred,
                 "baseline_init": baseline_init,
                 "new_orders": new_orders,
                 "new_segments": new_segments,
+                "new_posts": new_posts,
                 "pos_diff": pos_diff,
             }
         )
@@ -960,7 +1064,7 @@ def run_once(
     if not dry_run and not all(s.get("error") for s in snapshots):
         save_state(state_path, state)
 
-    has_events, title, md_body = build_report(now_str, snapshots, force_notify=force_notify)
+    has_events, title, md_body, primary_url = build_report(now_str, snapshots, force_notify=force_notify)
     print(f"\n{title}\n{'=' * 72}\n{md_body}\n{'=' * 72}", flush=True)
 
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
@@ -973,7 +1077,7 @@ def run_once(
 
     if notify or force_notify:
         if has_events or force_notify:
-            channels = send_notifications(title, md_body, is_urgent=has_events)
+            channels = send_notifications(title, md_body, is_urgent=has_events, bark_link=primary_url)
             if channels:
                 print(f"[NOTIFY] 推送成功: {', '.join(channels)}", flush=True)
             else:
