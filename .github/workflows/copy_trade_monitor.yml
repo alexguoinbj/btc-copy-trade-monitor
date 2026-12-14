@@ -2,16 +2,23 @@ name: Binance Copy-Trade Monitor (Aoying & Xingchen)
 
 on:
   schedule:
-    # GitHub Actions 平台最小 cron 调度间隔为 5 分钟；
-    # 配合任务内 --loops 5 --interval 60（每 60 秒轮询 1 次、连续 5 轮），实现真正的每 1 分钟高频监控
+    # 兜底定时触发（GitHub 免费队列可能会延迟或丢弃 */5，主力建议使用外部 cron-job.org / CF Worker 调 API 触发）
     - cron: "*/5 * * * *"
+  repository_dispatch:
+    # 供外部精准定时服务调用 POST /repos/alexguoinbj/btc-copy-trade-monitor/dispatches {"event_type":"cron_tick"}
+    types: [cron_tick]
   workflow_dispatch:
     inputs:
       force_notify:
-        description: "强制立即推送一次完整实时看板（用于测试微信/钉钉绑定或随时查盘）"
+        description: "强制立即推送一次完整实时看板（手动测推选 true；外部定时调用传 false）"
         required: false
         default: true
         type: boolean
+      loops:
+        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 5 即每分钟 1 次）"
+        required: false
+        default: "1"
+        type: string
       traders:
         description: "监控对象（逗号分隔: aoying,xingchen）"
         required: false
@@ -55,11 +62,11 @@ jobs:
 
       - name: Poll Binance Copy-Trading & Push Alerts
         env:
-          # 反 451 地区封锁（二选一配置即可：自定义香港/新加坡反代域名，或 HTTP/SOCKS5 代理）
+          # 反 451 地区封锁（可选；目前 GitHub 机房可直连，留作备用）
           BINANCE_BASE_URL: ${{ secrets.BINANCE_BASE_URL }}
           BINANCE_PROXY_TOKEN: ${{ secrets.BINANCE_PROXY_TOKEN }}
           BINANCE_PROXY: ${{ secrets.BINANCE_PROXY }}
-          # 推送渠道（与 eagle_radar 完全同款，任配其一或多个同时推送）
+          # 推送渠道
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
           WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
@@ -73,13 +80,14 @@ jobs:
           mkdir -p .monitor_state
           TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            LOOPS="${{ inputs.loops || '1' }}"
             if [ "${{ inputs.force_notify }}" = "true" ]; then
-              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops 1
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval 60
             else
-              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 1
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops "$LOOPS" --interval 60
             fi
           else
-            # 定时任务模式：单次唤醒内连续 5 轮、每 60 秒扫描一次，实现 1 分钟级实时推送
+            # schedule 或 repository_dispatch (cron_tick)：单次唤醒连续 5 轮 × 每 60 秒扫描一次，实现真正 1 分钟级推送
             python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 5 --interval 60
           fi
 
