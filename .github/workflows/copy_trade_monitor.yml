@@ -15,14 +15,14 @@ on:
         default: true
         type: boolean
       loops:
-        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 10 即每 30 秒 1 次）"
+        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 9 即约每 30 秒 1 次且不超时）"
         required: false
         default: "1"
         type: string
       interval:
-        description: "多轮巡检间隔秒数（默认 30 秒）"
+        description: "多轮巡检间隔秒数（默认 28 秒，保证 9 轮在 4 分 30 秒内收工不积压）"
         required: false
-        default: "30"
+        default: "28"
         type: string
       traders:
         description: "监控对象（逗号分隔: aoying,xingchen）"
@@ -33,9 +33,9 @@ on:
 permissions:
   contents: read
 
-# 防止定时任务排队重叠导致去重缓存读写冲突
+# 防止定时任务排队重叠导致去重缓存读写冲突；手动测试推送使用独立并发组，秒级直发不被顶掉
 concurrency:
-  group: copy-trade-monitor-state
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.force_notify == true && format('copy-trade-test-{0}', github.run_id) || 'copy-trade-monitor-state' }}
   cancel-in-progress: false
 
 jobs:
@@ -86,15 +86,15 @@ jobs:
           TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             LOOPS="${{ inputs.loops || '1' }}"
-            INTERVAL="${{ inputs.interval || '30' }}"
+            INTERVAL="${{ inputs.interval || '28' }}"
             if [ "${{ inputs.force_notify }}" = "true" ]; then
               python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
             else
               python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops "$LOOPS" --interval "$INTERVAL"
             fi
           else
-            # schedule 或 repository_dispatch (cron_tick)：单次唤醒连续 10 轮 × 每 30 秒扫描一次，实现 30 秒级实时推送
-            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 10 --interval 30
+            # schedule 或 repository_dispatch (cron_tick)：9 轮 × 28 秒 ≈ 4m25s，稳稳在 5 分钟换班前收工
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 9 --interval 28
           fi
 
       - name: Save deduplication state
