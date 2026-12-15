@@ -623,6 +623,7 @@ def send_notifications(
     markdown_body: str,
     is_urgent: bool = False,
     bark_link: str = "",
+    bark_group: str = "实时交易记录",
 ) -> list[str]:
     """多渠道消息推送（PushPlus / Server酱 / 企业微信 / 钉钉 / iPhone Bark）。"""
     sent: list[str] = []
@@ -726,7 +727,7 @@ def send_notifications(
             payload: dict[str, Any] = {
                 "title": title[:100],
                 "body": _strip_markdown(markdown_body),
-                "group": "币安带单监控",
+                "group": bark_group or "实时交易记录",
                 "level": bark_level,
                 "url": bark_link or "https://www.binance.com/zh-CN/copy-trading/lead-details/5075281354358777856",
             }
@@ -745,27 +746,26 @@ def send_notifications(
     return sent
 
 
-def build_report(
+def build_trade_report(
     now_str: str,
     snapshots: list[dict[str, Any]],
     force_notify: bool,
 ) -> tuple[bool, str, str, str]:
-    """生成消息标题、Markdown 正文与优先跳转链接，返回 (has_events, title, markdown_body, primary_url)。"""
+    """仅构建「实时交易记录」推送标题与正文（不含广场动态）。"""
     event_tags: list[str] = []
     has_events = False
     primary_url = ""
 
     for snap in snapshots:
-        if snap.get("error"):
+        if snap.get("error") or snap.get("baseline_init"):
             continue
         label = snap["label"]
         new_orders = snap["new_orders"]
         new_segs = snap["new_segments"]
-        new_posts = snap.get("new_posts") or []
         pos_diff = snap["pos_diff"]
         pos_changed = bool(pos_diff["opened"] or pos_diff["closed"] or pos_diff["changed"])
 
-        if not snap.get("baseline_init") and (new_orders or new_segs or pos_changed):
+        if new_orders or new_segs or pos_changed:
             has_events = True
             if not primary_url:
                 primary_url = f"https://www.binance.com/zh-CN/copy-trading/lead-details/{snap['pid']}"
@@ -779,20 +779,14 @@ def build_report(
             else:
                 event_tags.append(f"{label}:持仓变动")
 
-        if new_posts:
-            has_events = True
-            event_tags.append(f"{label}:发新帖")
-            if not primary_url:
-                primary_url = new_posts[-1]["web_link"]
-
     if has_events:
-        title = "🚨 币安动态 | " + " / ".join(event_tags[:3])
+        title = "实时交易记录 | " + " / ".join(event_tags[:3])
     elif force_notify:
-        title = f"📡 币安带单与广场实时看板 ({now_str[5:16]})"
+        title = f"实时交易记录 ({now_str[5:16]})"
     else:
-        title = f"☕ 监控巡检无新动作 ({now_str[5:16]})"
+        title = f"实时交易记录·巡检无新动作 ({now_str[5:16]})"
 
-    md: list[str] = [f"## 🦅 币安带单监控看板（北京时间 `{now_str}`）"]
+    md: list[str] = [f"## 🦅 实时交易记录（北京时间 `{now_str}`）"]
 
     for idx, snap in enumerate(snapshots):
         label = snap["label"]
@@ -814,7 +808,7 @@ def build_report(
             continue
 
         detail = snap["detail"]
-        vis_txt = "🟢 公开持仓" if detail["position_show"] else "🔒 已隐藏当前持仓（通过实时成交追踪）"
+        vis_txt = "🟢 公开持仓" if detail["position_show"] else "🔒 隐藏持仓(成交追踪)"
         md.append(f"### 👤 [{label}]({link})（{mode_tag}｜{vis_txt}）")
         bal_label = "带单余额" if mode == "spot" else "带单保证金"
         md.append(
@@ -855,18 +849,6 @@ def build_report(
                     f"盈亏 **`{fmt_u(s['closing_pnl'])}`** (`{s['roi'] * 100:+.2f}%`) ｜ `{s['closed_bj']}`"
                 )
 
-        # 2.5 本次新增币安广场帖子
-        new_posts = snap.get("new_posts") or []
-        if new_posts:
-            md.append(f"- 📝 **新增币安广场发帖（{len(new_posts)} 条）**：")
-            for post in new_posts:
-                img_tag = f" [含{post['image_count']}图]" if post["image_count"] > 0 else ""
-                snippet = f"{post['title']} — {post['body']}" if post["title"] else post["body"]
-                snippet = (snippet[:260] + "...") if len(snippet) > 260 else snippet
-                md.append(
-                    f"  - 📢 `{post['time_bj']}`{img_tag}：{snippet}（[查看原帖]({post['web_link']})）"
-                )
-
         # 3. 持仓/资产偏好快照
         if mode == "spot":
             holdings_cnt = detail.get("num_of_holdings", 0)
@@ -896,7 +878,7 @@ def build_report(
             else:
                 md.append("- 💤 **当前在途持仓**：暂无公开持仓，且近 7 天成交均已平仓（疑似空仓观望）")
 
-        # 4. 最近历史参考（方便手动查盘或 Step Summary 一眼看清近期战绩）
+        # 4. 最近历史参考
         if not new_orders and snap["orders"]:
             recent_agg = aggregate_orders(snap["orders"][-15:])[-3:]
             md.append("- 🕒 **最近成交回顾**：")
@@ -916,14 +898,73 @@ def build_report(
                 f"｜ 盈亏 **`{fmt_u(last_s['closing_pnl'])}`** (`{last_s['roi'] * 100:+.2f}%`)"
             )
 
-        if not new_posts and snap.get("posts"):
+    return has_events, title, "\n".join(md), primary_url
+
+
+def build_square_report(
+    now_str: str,
+    snapshots: list[dict[str, Any]],
+    force_notify: bool,
+) -> tuple[bool, str, str, str]:
+    """仅构建「广场发言记录」推送标题与正文（不含交易持仓）。"""
+    event_tags: list[str] = []
+    has_events = False
+    primary_url = ""
+
+    for snap in snapshots:
+        if snap.get("error"):
+            continue
+        new_posts = snap.get("new_posts") or []
+        if new_posts:
+            has_events = True
+            event_tags.append(f"{snap['label']}:{len(new_posts)}条新帖")
+            if not primary_url:
+                primary_url = new_posts[-1]["web_link"]
+
+    if has_events:
+        title = "广场发言记录 | " + " / ".join(event_tags[:3])
+    elif force_notify:
+        title = f"广场发言记录 ({now_str[5:16]})"
+    else:
+        title = f"广场发言记录·巡检无新帖 ({now_str[5:16]})"
+
+    md: list[str] = [f"## 💬 广场发言记录（北京时间 `{now_str}`）"]
+
+    # 发生真实新帖事件时仅展示发了新帖的博主；强制查盘时展示全部博主最新动态
+    target_snaps = [s for s in snapshots if s.get("new_posts")] if (has_events and not force_notify) else snapshots
+
+    for idx, snap in enumerate(target_snaps):
+        label = snap["label"]
+        uname = TRADERS.get(snap["key"], {}).get("square_username", "")
+        profile_link = f"https://www.binance.com/zh-CN/square/profile/{uname}" if uname else "https://www.binance.com/zh-CN/square"
+        md.append("")
+        if idx > 0:
+            md.append("---")
+            md.append("")
+        if snap.get("error"):
+            md.append(f"### ⚠️ {label}（抓取异常）")
+            md.append(f"- 错误详情：`{snap['error']}`")
+            continue
+
+        md.append(f"### 👤 [{label}]({profile_link})")
+        new_posts = snap.get("new_posts") or []
+        if new_posts:
+            md.append(f"- 🔥 **新增发帖（{len(new_posts)} 条）**：")
+            for post in new_posts:
+                img_tag = f" [含{post['image_count']}图]" if post["image_count"] > 0 else ""
+                snippet = f"{post['title']} — {post['body']}" if post["title"] else post["body"]
+                snippet = (snippet[:320] + "...") if len(snippet) > 320 else snippet
+                md.append(f"  - 📢 `{post['time_bj']}`{img_tag}：{snippet}（[查看原帖]({post['web_link']})）")
+        elif snap.get("posts"):
             non_pinned = [p for p in snap["posts"] if not p.get("is_pinned")]
-            latest_p = non_pinned[-1] if non_pinned else snap["posts"][-1]
-            snippet = f"{latest_p['title']} — {latest_p['body']}" if latest_p["title"] else latest_p["body"]
-            snippet = (snippet[:90] + "...") if len(snippet) > 90 else snippet
-            md.append(
-                f"- 💬 **最新广场动态**：`{latest_p['time_bj']}` {snippet}（[原帖]({latest_p['web_link']})）"
-            )
+            recent_posts = (non_pinned or snap["posts"])[-2:]
+            for post in reversed(recent_posts):
+                img_tag = f" [含{post['image_count']}图]" if post["image_count"] > 0 else ""
+                snippet = f"{post['title']} — {post['body']}" if post["title"] else post["body"]
+                snippet = (snippet[:160] + "...") if len(snippet) > 160 else snippet
+                md.append(f"- 🕒 `{post['time_bj']}`{img_tag}：{snippet}（[原帖]({post['web_link']})）")
+        else:
+            md.append("- 暂无广场发言记录")
 
     return has_events, title, "\n".join(md), primary_url
 
@@ -1064,30 +1105,52 @@ def run_once(
     if not dry_run and not all(s.get("error") for s in snapshots):
         save_state(state_path, state)
 
-    has_events, title, md_body, primary_url = build_report(now_str, snapshots, force_notify=force_notify)
-    print(f"\n{title}\n{'=' * 72}\n{md_body}\n{'=' * 72}", flush=True)
+    has_trade_events, trade_title, trade_md, trade_url = build_trade_report(now_str, snapshots, force_notify=force_notify)
+    has_square_events, square_title, square_md, square_url = build_square_report(now_str, snapshots, force_notify=force_notify)
+
+    print(f"\n{trade_title}\n{'=' * 72}\n{trade_md}\n{'=' * 72}", flush=True)
+    print(f"\n{square_title}\n{'=' * 72}\n{square_md}\n{'=' * 72}", flush=True)
 
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
     if summary_path:
         try:
             with Path(summary_path).open("a", encoding="utf-8") as f:
-                f.write(md_body + "\n")
+                f.write(trade_md + "\n\n" + square_md + "\n")
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] 写入 GITHUB_STEP_SUMMARY 失败: {exc}", flush=True)
 
     if notify or force_notify:
-        if has_events or force_notify:
-            channels = send_notifications(title, md_body, is_urgent=has_events, bark_link=primary_url)
+        pushed_any = False
+        if has_trade_events or force_notify:
+            pushed_any = True
+            channels = send_notifications(
+                trade_title,
+                trade_md,
+                is_urgent=has_trade_events,
+                bark_link=trade_url,
+                bark_group="实时交易记录",
+            )
             if channels:
-                print(f"[NOTIFY] 推送成功: {', '.join(channels)}", flush=True)
+                print(f"[NOTIFY-交易] 推送成功: {', '.join(channels)}", flush=True)
             else:
-                print(
-                    "[NOTIFY] 未检测到推送渠道环境变量（请配置 PUSHPLUS_TOKEN / SERVERCHAN_SENDKEY / "
-                    "WECOM_WEBHOOK_URL / DINGTALK_WEBHOOK_URL / BARK_URL 任一）。",
-                    flush=True,
-                )
-        else:
-            print("[NOTIFY] 本轮无新交易或持仓变动，静默跳过推送。", flush=True)
+                print("[NOTIFY-交易] 未检测到推送渠道环境变量。", flush=True)
+
+        if has_square_events or force_notify:
+            pushed_any = True
+            channels = send_notifications(
+                square_title,
+                square_md,
+                is_urgent=has_square_events,
+                bark_link=square_url,
+                bark_group="广场发言记录",
+            )
+            if channels:
+                print(f"[NOTIFY-广场] 推送成功: {', '.join(channels)}", flush=True)
+            else:
+                print("[NOTIFY-广场] 未检测到推送渠道环境变量。", flush=True)
+
+        if not pushed_any:
+            print("[NOTIFY] 本轮无新交易及新广场发言，静默跳过推送。", flush=True)
 
     # 如果所有交易员均因网络/451报错失败，返回非0退出码让 GitHub Actions 醒目提示失败原因
     if snapshots and all(s.get("error") for s in snapshots):
