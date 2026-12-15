@@ -15,9 +15,14 @@ on:
         default: true
         type: boolean
       loops:
-        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 5 即每分钟 1 次）"
+        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 10 即每 30 秒 1 次）"
         required: false
         default: "1"
+        type: string
+      interval:
+        description: "多轮巡检间隔秒数（默认 30 秒）"
+        required: false
+        default: "30"
         type: string
       traders:
         description: "监控对象（逗号分隔: aoying,xingchen）"
@@ -81,14 +86,15 @@ jobs:
           TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             LOOPS="${{ inputs.loops || '1' }}"
+            INTERVAL="${{ inputs.interval || '30' }}"
             if [ "${{ inputs.force_notify }}" = "true" ]; then
-              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval 60
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
             else
-              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops "$LOOPS" --interval 60
+              python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops "$LOOPS" --interval "$INTERVAL"
             fi
           else
-            # schedule 或 repository_dispatch (cron_tick)：单次唤醒连续 5 轮 × 每 60 秒扫描一次，实现真正 1 分钟级推送
-            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 5 --interval 60
+            # schedule 或 repository_dispatch (cron_tick)：单次唤醒连续 10 轮 × 每 30 秒扫描一次，实现 30 秒级实时推送
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 10 --interval 30
           fi
 
       - name: Save deduplication state

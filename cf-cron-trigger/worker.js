@@ -1,6 +1,6 @@
 // Cloudflare Worker 免费精准定时触发器（每 5 分钟触发一次，避免 GitHub 自身 schedule 限流丢弃）
-// 1. 每 5 分钟触发 alexguoinbj/btc-copy-trade-monitor (5 轮 × 60 秒 = 真 1 分钟监控熬鹰与Btc星辰带单+广场发帖)
-// 2. 每小时第 05 / 35 分钟顺带触发 alexguoinbj/btc-eagle-radar (与原 5,35 * * * * 节奏一致)
+// 1. 每 5 分钟触发 alexguoinbj/btc-copy-trade-monitor (10 轮 × 30 秒 = 真 30 秒级监控熬鹰与Btc星辰带单+广场发帖)
+// 2. 每 15 分钟 (:05, :20, :35, :50) 触发 alexguoinbj/btc-eagle-radar (BTC 3x 策略雷达)
 // Secret: GH_TOKEN（保存在 Cloudflare 加密环境变量中）
 
 async function dispatchWorkflow(env, repo, workflowFile, inputs) {
@@ -30,14 +30,15 @@ export default {
     const tasks = [
       dispatchWorkflow(env, "alexguoinbj/btc-copy-trade-monitor", "copy_trade_monitor.yml", {
         force_notify: "false",
-        loops: "5",
+        loops: "10",
+        interval: "30",
         traders: "aoying,xingchen",
       }),
     ];
 
     const scheduledDate = new Date(event.scheduledTime || Date.now());
     const minute = scheduledDate.getUTCMinutes();
-    if (minute === 5 || minute === 35) {
+    if (minute === 5 || minute === 20 || minute === 35 || minute === 50) {
       tasks.push(
         dispatchWorkflow(env, "alexguoinbj/btc-eagle-radar", "eagle_radar.yml", {
           force_notify: "false",
