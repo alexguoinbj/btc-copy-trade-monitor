@@ -1036,6 +1036,9 @@ def run_once(
 
         prev = traders_state.get(tk)
 
+        now_ms = int(time.time() * 1000)
+        fresh_cutoff_ms = now_ms - 24 * 3600 * 1000
+
         if prev is None:
             baseline_init = True
             new_orders: list[dict[str, Any]] = []
@@ -1047,16 +1050,31 @@ def run_once(
             prev_seg_ids = set(prev.get("segment_ids") or [])
             prev_positions = prev.get("positions") or []
 
-            new_orders = [o for o in orders if o["key"] not in prev_order_keys]
-            new_segments = [s for s in segments if s["id"] not in prev_seg_ids]
+            new_orders = [
+                o for o in orders
+                if o["key"] not in prev_order_keys and int(o.get("order_time") or 0) >= fresh_cutoff_ms
+            ]
+            new_segments = [
+                s for s in segments
+                if s["id"] not in prev_seg_ids and int(s.get("closed_ms") or 0) >= fresh_cutoff_ms
+            ]
             pos_diff = diff_positions(prev_positions, positions)
 
-        # 广场帖子独立判断是否首次初始化基线，防止老缓存升级时把历史 20 条旧帖全部误报为新帖
+        # 广场帖子双重防误报：
+        # 1. 首次建基线不推送；
+        # 2. 必须同时满足：未推送过 + 发布时间严格晚于历史最新水位线(防止博主删帖导致第21条旧帖顶进前20) + 24小时内发布
+        cur_max_post_ms = max((int(p.get("create_ms") or 0) for p in posts), default=0)
+        prev_last_post_ms = int(prev.get("last_post_ms") or 0) if prev else 0
         if prev is None or "post_ids" not in prev:
             new_posts: list[dict[str, Any]] = []
         else:
             prev_post_ids = set(prev.get("post_ids") or [])
-            new_posts = [p for p in posts if p["id"] not in prev_post_ids]
+            new_posts = [
+                p for p in posts
+                if p["id"] not in prev_post_ids
+                and int(p.get("create_ms") or 0) > prev_last_post_ms
+                and int(p.get("create_ms") or 0) >= fresh_cutoff_ms
+            ]
 
         # 更新并裁剪状态集合，防止缓存无限膨胀
         merged_order_keys = list(dict.fromkeys((prev.get("order_keys") if prev else []) or []))
@@ -1078,6 +1096,7 @@ def run_once(
             "order_keys": merged_order_keys[-600:],
             "segment_ids": merged_seg_ids[-300:],
             "post_ids": merged_post_ids[-200:],
+            "last_post_ms": max(prev_last_post_ms, cur_max_post_ms),
         }
 
         snapshots.append(
