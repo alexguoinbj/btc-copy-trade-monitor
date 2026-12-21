@@ -783,8 +783,16 @@ def _fmt_pos_ratio(
     ratio = n / m
     parts = [f"总杠杆 {ratio:.2f}x"]
     if est_leverage and est_leverage > 0:
-        margin_pct = (n / est_leverage) / m * 100.0
+        eff_lev = est_leverage
         tag = f"按{lev_tag}" if lev_tag else f"按{est_leverage:g}x"
+        if eff_lev <= ratio:
+            # 历史杠杆不足以支撑当前总仓位（说明本次调高了杠杆），自动向上取最小可行标准杠杆
+            for cand in (5.0, 10.0, 20.0, 25.0, 50.0, 75.0, 100.0):
+                if cand > ratio:
+                    eff_lev = cand
+                    tag = f"按≥{cand:g}x估算"
+                    break
+        margin_pct = (n / eff_lev) / m * 100.0
         parts.append(f"保证金占比约 {margin_pct:.1f}%({tag})")
     return "｜".join(parts)
 
