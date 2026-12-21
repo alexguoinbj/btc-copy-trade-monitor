@@ -746,6 +746,35 @@ def send_notifications(
     return sent
 
 
+def _fmt_pos_ratio(notional: float | str | None, margin_balance: float | str | None) -> str:
+    """格式化名义仓位相对带单保证金的占比与等效杠杆倍数（如 '占保证金 55% ≈ 0.55x'）。"""
+    try:
+        n = abs(float(notional or 0.0))
+        m = float(margin_balance or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    if m <= 0 or n <= 0:
+        return ""
+    ratio = n / m
+    pct = ratio * 100.0
+    if pct >= 100:
+        return f"占保证金 {pct:.0f}% ≈ {ratio:.2f}x"
+    return f"占保证金 {pct:.1f}% ≈ {ratio:.2f}x"
+
+
+def _fmt_ratio_short(notional: float | str | None, margin_balance: float | str | None) -> str:
+    """用于标题的简短仓位倍率（如 '0.55x' 或 '3.5x'）。"""
+    try:
+        n = abs(float(notional or 0.0))
+        m = float(margin_balance or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    if m <= 0 or n <= 0:
+        return ""
+    ratio = n / m
+    return f"{ratio:.1f}x" if ratio >= 10 else f"{ratio:.2f}x"
+
+
 def build_trade_report(
     now_str: str,
     snapshots: list[dict[str, Any]],
@@ -772,7 +801,12 @@ def build_trade_report(
             if new_orders:
                 agg = aggregate_orders(new_orders)
                 top = agg[-1]
-                event_tags.append(f"{label}:{top['action']}{top['symbol']}")
+                bal = float((snap.get("detail") or {}).get("margin_balance") or 0.0)
+                ratio_s = _fmt_ratio_short(top["total_notional"], bal)
+                size_tag = f"{fmt_notional(top['total_notional']).replace(' ', '')}"
+                if ratio_s:
+                    size_tag += f"/{ratio_s}"
+                event_tags.append(f"{label}:{top['action']}{top['symbol']}({size_tag})")
             elif new_segs:
                 s = new_segs[-1]
                 event_tags.append(f"{label}:平仓{s['symbol']}({fmt_u(s['closing_pnl'])})")
@@ -824,15 +858,18 @@ def build_trade_report(
 
         # 1. 本次增量新成交
         new_orders = snap["new_orders"]
+        margin_bal = float(detail.get("margin_balance") or 0.0)
         if new_orders:
             agg_list = aggregate_orders(new_orders)
             md.append(f"- 🔥 **新增实时成交（共 {len(new_orders)} 笔拆单，聚合为 {len(agg_list)} 组动作）**：")
             for g in agg_list:
                 icon = "🟢" if ("开多" in g["action"] or "买入" in g["action"]) else ("🔴" if ("开空" in g["action"] or "卖出" in g["action"]) else "🟡")
                 pnl_part = f" ｜ 已实现盈亏 `{fmt_u(g['total_pnl'])}`" if abs(g["total_pnl"]) > 1e-6 else ""
+                ratio_txt = _fmt_pos_ratio(g["total_notional"], margin_bal)
+                ratio_part = f"，{ratio_txt}" if ratio_txt else ""
                 md.append(
                     f"  - {icon} **{g['action']} `{g['symbol']}`** ｜ 均价 `{fmt_price(g['weighted_avg_price'])}` ｜ "
-                    f"数量 `{g['total_qty']:g}`（约 **`{fmt_notional(g['total_notional'])}`**，{g['fills']} 笔）"
+                    f"数量 `{g['total_qty']:g}`（仓位 **`{fmt_notional(g['total_notional'])}`**{ratio_part}，{g['fills']} 笔）"
                     f"{pnl_part} ｜ `{g['last_time_bj']}`"
                 )
 
@@ -843,8 +880,9 @@ def build_trade_report(
             for s in new_segs:
                 side_cn = "做多" if s["side"].lower() == "long" else "做空"
                 pnl_icon = "✅" if s["closing_pnl"] >= 0 else "❌"
+                notional_txt = f" ｜ 仓位 `{fmt_notional(s['notional_approx'])}`" if s.get("notional_approx") else ""
                 md.append(
-                    f"  - {pnl_icon} **`{s['symbol']}` {side_cn} {s['leverage']}x** ｜ "
+                    f"  - {pnl_icon} **`{s['symbol']}` {side_cn} {s['leverage']}x**{notional_txt} ｜ "
                     f"开仓 `{fmt_price(s['avg_cost'])}` → 平仓 `{fmt_price(s['avg_close_price'])}` ｜ "
                     f"盈亏 **`{fmt_u(s['closing_pnl'])}`** (`{s['roi'] * 100:+.2f}%`) ｜ `{s['closed_bj']}`"
                 )
@@ -859,24 +897,34 @@ def build_trade_report(
             else:
                 md.append(f"- 🪙 **现货持仓概况**：共持有 `{holdings_cnt}` 个币种")
         elif detail["position_show"] and snap["positions"]:
-            md.append(f"- 📌 **当前公开实盘持仓（{len(snap['positions'])} 个）**：")
+            total_notional = sum(abs(float(p.get("notional") or 0.0)) for p in snap["positions"])
+            tot_ratio = _fmt_pos_ratio(total_notional, margin_bal)
+            tot_suffix = f"（{tot_ratio}）" if tot_ratio else ""
+            md.append(f"- 📌 **当前公开实盘持仓（{len(snap['positions'])} 个，总仓位 `{fmt_notional(total_notional)}`{tot_suffix}）**：")
             for p in snap["positions"]:
+                p_ratio = _fmt_pos_ratio(p.get("notional"), margin_bal)
+                p_ratio_part = f"（{p_ratio}）" if p_ratio else ""
                 md.append(
                     f"  - `{p['symbol']}` {p['side']} {p['leverage']}x ｜ 数量 `{p['amount']}` ｜ "
-                    f"开仓价 `{fmt_price(p['entry'])}` ｜ 价值 `{fmt_notional(p['notional'])}` ｜ 浮盈 `{fmt_u(p['upnl'])}`"
+                    f"开仓价 `{fmt_price(p['entry'])}` ｜ 仓位 **`{fmt_notional(p['notional'])}`**{p_ratio_part} ｜ 浮盈 `{fmt_u(p['upnl'])}`"
                 )
         else:
             inferred = snap["inferred_positions"]
             if inferred:
-                md.append(f"- 🧭 **推算在途未平仓头寸（基于成交记录还原，共 {len(inferred)} 个）**：")
+                total_notional = sum(abs(float(ip.get("notional") or 0.0)) for ip in inferred)
+                tot_ratio = _fmt_pos_ratio(total_notional, margin_bal)
+                tot_suffix = f"（{tot_ratio}）" if tot_ratio else ""
+                md.append(f"- 🧭 **当前在途仓位（推算 {len(inferred)} 个，合计 `{fmt_notional(total_notional)}`{tot_suffix}）**：")
                 for ip in inferred:
+                    ip_ratio = _fmt_pos_ratio(ip.get("notional"), margin_bal)
+                    ip_ratio_part = f"（{ip_ratio}）" if ip_ratio else ""
                     md.append(
                         f"  - **`{ip['symbol']}` {ip['side']}** ｜ 净数量 `{ip['net_qty']:g}` ｜ "
-                        f"推算均价 `{fmt_price(ip['avg_entry'])}` ｜ 约 **`{fmt_notional(ip['notional'])}`** "
+                        f"推算均价 `{fmt_price(ip['avg_entry'])}` ｜ 仓位 **`{fmt_notional(ip['notional'])}`**{ip_ratio_part} "
                         f"（最近动作 `{ip['last_bj']}`）"
                     )
             else:
-                md.append("- 💤 **当前在途持仓**：暂无公开持仓，且近 7 天成交均已平仓（疑似空仓观望）")
+                md.append("- 💤 **当前在途持仓**：`0 U`（暂无公开持仓，且近 7 天成交均已平仓，疑似空仓观望）")
 
         # 4. 最近历史参考
         if not new_orders and snap["orders"]:
@@ -884,9 +932,11 @@ def build_trade_report(
             md.append("- 🕒 **最近成交回顾**：")
             for g in reversed(recent_agg):
                 pnl_part = f" (盈亏 `{fmt_u(g['total_pnl'])}`)" if abs(g["total_pnl"]) > 1e-6 else ""
+                r_short = _fmt_ratio_short(g["total_notional"], margin_bal)
+                r_part = f"/{r_short}" if r_short else ""
                 md.append(
                     f"  - `{g['last_time_bj']}` {g['action']} `{g['symbol']}` @ `{fmt_price(g['weighted_avg_price'])}` "
-                    f"｜ 约 `{fmt_notional(g['total_notional'])}`{pnl_part}"
+                    f"｜ 仓位 `{fmt_notional(g['total_notional'])}{r_part}`{pnl_part}"
                 )
 
         if not new_segs and snap["segments"]:
