@@ -746,8 +746,33 @@ def send_notifications(
     return sent
 
 
-def _fmt_pos_ratio(notional: float | str | None, margin_balance: float | str | None) -> str:
-    """格式化名义仓位相对带单保证金的占比与等效杠杆倍数（如 '占保证金 55% ≈ 0.55x'）。"""
+def _infer_typical_leverage(symbol: str, segments: list[dict[str, Any]]) -> tuple[float | None, str]:
+    """从该交易员历史平仓记录中推断该币种常用杠杆（优先同币种最近一次，否则取全部历史中位数）。"""
+    same_sym = [
+        float(s["leverage"])
+        for s in segments
+        if s.get("symbol") == symbol and str(s.get("leverage") or "").replace(".", "", 1).isdigit() and float(s["leverage"]) > 0
+    ]
+    if same_sym:
+        return same_sym[-1], f"同币历史{same_sym[-1]:g}x"
+    all_levs = sorted(
+        float(s["leverage"])
+        for s in segments
+        if str(s.get("leverage") or "").replace(".", "", 1).isdigit() and float(s["leverage"]) > 0
+    )
+    if all_levs:
+        med = all_levs[len(all_levs) // 2]
+        return med, f"历史中位{med:g}x"
+    return None, ""
+
+
+def _fmt_pos_ratio(
+    notional: float | str | None,
+    margin_balance: float | str | None,
+    est_leverage: float | None = None,
+    lev_tag: str = "",
+) -> str:
+    """格式化等效总杠杆与估算保证金占比（如 '总杠杆 1.34x｜保证金占比约 26.8%(按同币历史5x)'）。"""
     try:
         n = abs(float(notional or 0.0))
         m = float(margin_balance or 0.0)
@@ -756,10 +781,12 @@ def _fmt_pos_ratio(notional: float | str | None, margin_balance: float | str | N
     if m <= 0 or n <= 0:
         return ""
     ratio = n / m
-    pct = ratio * 100.0
-    if pct >= 100:
-        return f"占保证金 {pct:.0f}% ≈ {ratio:.2f}x"
-    return f"占保证金 {pct:.1f}% ≈ {ratio:.2f}x"
+    parts = [f"总杠杆 {ratio:.2f}x"]
+    if est_leverage and est_leverage > 0:
+        margin_pct = (n / est_leverage) / m * 100.0
+        tag = f"按{lev_tag}" if lev_tag else f"按{est_leverage:g}x"
+        parts.append(f"保证金占比约 {margin_pct:.1f}%({tag})")
+    return "｜".join(parts)
 
 
 def _fmt_ratio_short(notional: float | str | None, margin_balance: float | str | None) -> str:
@@ -859,13 +886,15 @@ def build_trade_report(
         # 1. 本次增量新成交
         new_orders = snap["new_orders"]
         margin_bal = float(detail.get("margin_balance") or 0.0)
+        hist_segs = snap.get("segments") or []
         if new_orders:
             agg_list = aggregate_orders(new_orders)
             md.append(f"- 🔥 **新增实时成交（共 {len(new_orders)} 笔拆单，聚合为 {len(agg_list)} 组动作）**：")
             for g in agg_list:
                 icon = "🟢" if ("开多" in g["action"] or "买入" in g["action"]) else ("🔴" if ("开空" in g["action"] or "卖出" in g["action"]) else "🟡")
                 pnl_part = f" ｜ 已实现盈亏 `{fmt_u(g['total_pnl'])}`" if abs(g["total_pnl"]) > 1e-6 else ""
-                ratio_txt = _fmt_pos_ratio(g["total_notional"], margin_bal)
+                est_lev, lev_tag = _infer_typical_leverage(g["symbol"], hist_segs)
+                ratio_txt = _fmt_pos_ratio(g["total_notional"], margin_bal, est_lev, lev_tag)
                 ratio_part = f"，{ratio_txt}" if ratio_txt else ""
                 md.append(
                     f"  - {icon} **{g['action']} `{g['symbol']}`** ｜ 均价 `{fmt_price(g['weighted_avg_price'])}` ｜ "
@@ -880,7 +909,9 @@ def build_trade_report(
             for s in new_segs:
                 side_cn = "做多" if s["side"].lower() == "long" else "做空"
                 pnl_icon = "✅" if s["closing_pnl"] >= 0 else "❌"
-                notional_txt = f" ｜ 仓位 `{fmt_notional(s['notional_approx'])}`" if s.get("notional_approx") else ""
+                s_lev = float(s["leverage"]) if str(s.get("leverage") or "").replace(".", "", 1).isdigit() else None
+                s_ratio = _fmt_pos_ratio(s.get("notional_approx"), margin_bal, s_lev, f"实盘{s['leverage']}x" if s_lev else "")
+                notional_txt = f" ｜ 仓位 `{fmt_notional(s['notional_approx'])}`（{s_ratio}）" if s.get("notional_approx") else ""
                 md.append(
                     f"  - {pnl_icon} **`{s['symbol']}` {side_cn} {s['leverage']}x**{notional_txt} ｜ "
                     f"开仓 `{fmt_price(s['avg_cost'])}` → 平仓 `{fmt_price(s['avg_close_price'])}` ｜ "
@@ -902,7 +933,8 @@ def build_trade_report(
             tot_suffix = f"（{tot_ratio}）" if tot_ratio else ""
             md.append(f"- 📌 **当前公开实盘持仓（{len(snap['positions'])} 个，总仓位 `{fmt_notional(total_notional)}`{tot_suffix}）**：")
             for p in snap["positions"]:
-                p_ratio = _fmt_pos_ratio(p.get("notional"), margin_bal)
+                p_lev = float(p["leverage"]) if str(p.get("leverage") or "").replace(".", "", 1).isdigit() else None
+                p_ratio = _fmt_pos_ratio(p.get("notional"), margin_bal, p_lev, f"实盘{p['leverage']}x" if p_lev else "")
                 p_ratio_part = f"（{p_ratio}）" if p_ratio else ""
                 md.append(
                     f"  - `{p['symbol']}` {p['side']} {p['leverage']}x ｜ 数量 `{p['amount']}` ｜ "
@@ -916,7 +948,8 @@ def build_trade_report(
                 tot_suffix = f"（{tot_ratio}）" if tot_ratio else ""
                 md.append(f"- 🧭 **当前在途仓位（推算 {len(inferred)} 个，合计 `{fmt_notional(total_notional)}`{tot_suffix}）**：")
                 for ip in inferred:
-                    ip_ratio = _fmt_pos_ratio(ip.get("notional"), margin_bal)
+                    est_lev, lev_tag = _infer_typical_leverage(ip["symbol"], hist_segs)
+                    ip_ratio = _fmt_pos_ratio(ip.get("notional"), margin_bal, est_lev, lev_tag)
                     ip_ratio_part = f"（{ip_ratio}）" if ip_ratio else ""
                     md.append(
                         f"  - **`{ip['symbol']}` {ip['side']}** ｜ 净数量 `{ip['net_qty']:g}` ｜ "
