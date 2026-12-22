@@ -65,30 +65,6 @@ TRADERS: dict[str, dict[str, Any]] = {
         "square_username": "btc7873",
         "square_uid": "ZCZBFHnlDBlFH8hCGIgANw",
     },
-    "weinisi": {
-        "key": "weinisi",
-        "label": "威尼斯商人",
-        "pid": "5293240304332048896",
-        "mode": "futures",
-        "tp_pct": 0.02,
-        "sl_pct": 0.06,
-    },
-    "hn": {
-        "key": "hn",
-        "label": "HN资本",
-        "pid": "5204958714990408448",
-        "mode": "futures",
-        "tp_pct": 0.02,
-        "sl_pct": 0.06,
-    },
-    "damo": {
-        "key": "damo",
-        "label": "币圈远古韭菜大漠",
-        "pid": "5338924550725156096",
-        "mode": "futures",
-        "tp_pct": 0.015,
-        "sl_pct": 0.05,
-    },
     "xianjige": {
         "key": "xianjige",
         "label": "先及格",
@@ -107,7 +83,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     },
 }
 
-DEFAULT_TRADERS_STR = "aoying,xingchen,weinisi,hn,damo,xianjige,fashao"
+DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao"
 
 
 def bj_now() -> datetime:
