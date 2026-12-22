@@ -15,19 +15,19 @@ on:
         default: true
         type: boolean
       loops:
-        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 9 即约每 30 秒 1 次且不超时）"
+        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 7 即约每 35 秒 1 次且不超时）"
         required: false
         default: "1"
         type: string
       interval:
-        description: "多轮巡检间隔秒数（默认 28 秒，保证 9 轮在 4 分 30 秒内收工不积压）"
+        description: "多轮巡检间隔秒数（默认 25 秒，保证 7 轮在 4 分 30 秒内收工不积压）"
         required: false
-        default: "28"
+        default: "25"
         type: string
       traders:
-        description: "监控对象（逗号分隔: aoying,xingchen）"
+        description: "监控对象（逗号分隔: aoying,xingchen,weinisi,hn,damo,xianjige,fashao）"
         required: false
-        default: "aoying,xingchen"
+        default: "aoying,xingchen,weinisi,hn,damo,xianjige,fashao"
         type: string
 
 permissions:
@@ -83,18 +83,18 @@ jobs:
           BARK_CALL: ${{ secrets.BARK_CALL }}
         run: |
           mkdir -p .monitor_state
-          TRADERS="${{ inputs.traders || 'aoying,xingchen' }}"
+          TRADERS="${{ inputs.traders || 'aoying,xingchen,weinisi,hn,damo,xianjige,fashao' }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             LOOPS="${{ inputs.loops || '1' }}"
-            INTERVAL="${{ inputs.interval || '28' }}"
+            INTERVAL="${{ inputs.interval || '25' }}"
             if [ "${{ inputs.force_notify }}" = "true" ]; then
               python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
             else
               python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops "$LOOPS" --interval "$INTERVAL"
             fi
           else
-            # schedule 或 repository_dispatch (cron_tick)：9 轮 × 28 秒 ≈ 4m25s，稳稳在 5 分钟换班前收工
-            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 9 --interval 28
+            # schedule 或 repository_dispatch (cron_tick)：7 轮 × 25 秒 + 7人请求耗时 ≈ 4分钟，稳稳在 5 分钟换班前收工
+            python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --loops 7 --interval 25
           fi
 
       - name: Save deduplication state

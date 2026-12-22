@@ -46,7 +46,7 @@ UA = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-TRADERS: dict[str, dict[str, str]] = {
+TRADERS: dict[str, dict[str, Any]] = {
     "aoying": {
         "key": "aoying",
         "label": "熬鹰资本",
@@ -54,6 +54,8 @@ TRADERS: dict[str, dict[str, str]] = {
         "mode": "futures",
         "square_username": "god_of_trader_tony",
         "square_uid": "n70e1z_XTlTlnAgaR6wqOw",
+        "tp_pct": 0.015,
+        "sl_pct": 0.05,
     },
     "xingchen": {
         "key": "xingchen",
@@ -63,7 +65,49 @@ TRADERS: dict[str, dict[str, str]] = {
         "square_username": "btc7873",
         "square_uid": "ZCZBFHnlDBlFH8hCGIgANw",
     },
+    "weinisi": {
+        "key": "weinisi",
+        "label": "威尼斯商人",
+        "pid": "5293240304332048896",
+        "mode": "futures",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
+    "hn": {
+        "key": "hn",
+        "label": "HN资本",
+        "pid": "5204958714990408448",
+        "mode": "futures",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
+    "damo": {
+        "key": "damo",
+        "label": "币圈远古韭菜大漠",
+        "pid": "5338924550725156096",
+        "mode": "futures",
+        "tp_pct": 0.015,
+        "sl_pct": 0.05,
+    },
+    "xianjige": {
+        "key": "xianjige",
+        "label": "先及格",
+        "pid": "5279472349303626752",
+        "mode": "futures",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
+    "fashao": {
+        "key": "fashao",
+        "label": "发烧好了呢",
+        "pid": "5271501457743196416",
+        "mode": "futures",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
 }
+
+DEFAULT_TRADERS_STR = "aoying,xingchen,weinisi,hn,damo,xianjige,fashao"
 
 
 def bj_now() -> datetime:
@@ -792,8 +836,9 @@ def _fmt_pos_ratio(
                     eff_lev = cand
                     tag = f"按≥{cand:g}x估算"
                     break
-        margin_pct = (n / eff_lev) / m * 100.0
-        parts.append(f"保证金占比约 {margin_pct:.1f}%({tag})")
+        est_margin = n / eff_lev
+        margin_pct = est_margin / m * 100.0
+        parts.append(f"保证金约 {fmt_notional(est_margin)} / 占总资金 {margin_pct:.1f}%({tag})")
     return "｜".join(parts)
 
 
@@ -817,6 +862,7 @@ def build_trade_report(
 ) -> tuple[bool, str, str, str]:
     """仅构建「实时交易记录」推送标题与正文（不含广场动态）。"""
     event_tags: list[str] = []
+    event_snaps: list[dict[str, Any]] = []
     has_events = False
     primary_url = ""
 
@@ -831,6 +877,7 @@ def build_trade_report(
 
         if new_orders or new_segs or pos_changed:
             has_events = True
+            event_snaps.append(snap)
             if not primary_url:
                 primary_url = f"https://www.binance.com/zh-CN/copy-trading/lead-details/{snap['pid']}"
             if new_orders:
@@ -857,7 +904,10 @@ def build_trade_report(
 
     md: list[str] = [f"## 🦅 实时交易记录（北京时间 `{now_str}`）"]
 
-    for idx, snap in enumerate(snapshots):
+    # 发生真实交易异动时仅展示有异动的当前带单员；强制查盘或无异动日志打印时展示全部带单员
+    target_snaps = event_snaps if (has_events and not force_notify) else snapshots
+
+    for idx, snap in enumerate(target_snaps):
         label = snap["label"]
         pid = snap["pid"]
         mode = snap.get("mode", "futures")
@@ -901,7 +951,22 @@ def build_trade_report(
             for g in agg_list:
                 icon = "🟢" if ("开多" in g["action"] or "买入" in g["action"]) else ("🔴" if ("开空" in g["action"] or "卖出" in g["action"]) else "🟡")
                 pnl_part = f" ｜ 已实现盈亏 `{fmt_u(g['total_pnl'])}`" if abs(g["total_pnl"]) > 1e-6 else ""
-                est_lev, lev_tag = _infer_typical_leverage(g["symbol"], hist_segs)
+                # 优先使用实盘公开持仓的精确杠杆，其次再按历史常用杠杆估算
+                live_pos = next(
+                    (
+                        p
+                        for p in (snap.get("positions") or [])
+                        if p.get("symbol") == g["symbol"]
+                        and str(p.get("leverage") or "").replace(".", "", 1).isdigit()
+                        and float(p.get("leverage") or 0) > 0
+                    ),
+                    None,
+                )
+                if live_pos:
+                    est_lev = float(live_pos["leverage"])
+                    lev_tag = f"实盘{live_pos['leverage']}x"
+                else:
+                    est_lev, lev_tag = _infer_typical_leverage(g["symbol"], hist_segs)
                 ratio_txt = _fmt_pos_ratio(g["total_notional"], margin_bal, est_lev, lev_tag)
                 ratio_part = f"，{ratio_txt}" if ratio_txt else ""
                 md.append(
@@ -909,6 +974,21 @@ def build_trade_report(
                     f"数量 `{g['total_qty']:g}`（仓位 **`{fmt_notional(g['total_notional'])}`**{ratio_part}，{g['fills']} 笔）"
                     f"{pnl_part} ｜ `{g['last_time_bj']}`"
                 )
+                meta_cfg = TRADERS.get(snap["key"], {})
+                tp_pct = meta_cfg.get("tp_pct")
+                sl_pct = meta_cfg.get("sl_pct")
+                avg_p = float(g.get("weighted_avg_price") or 0.0)
+                if tp_pct and sl_pct and avg_p > 0 and g["action"] in ("开多", "开空"):
+                    if g["action"] == "开多":
+                        tp_p = avg_p * (1.0 + tp_pct)
+                        sl_p = avg_p * (1.0 - sl_pct)
+                    else:
+                        tp_p = avg_p * (1.0 - tp_pct)
+                        sl_p = avg_p * (1.0 + sl_pct)
+                    md.append(
+                        f"    - 🎯 **3x参考挂单**：止盈 `+{tp_pct*100:.1f}%` → **`{fmt_price(tp_p)}`** ｜ "
+                        f"硬止损 `-{sl_pct*100:.1f}%` → **`{fmt_price(sl_p)}`**（带单员平仓或满72h同步离场）"
+                    )
 
         # 2. 本次新增已平仓结算段（仅合约）
         new_segs = snap["new_segments"]
@@ -1231,7 +1311,38 @@ def run_once(
 
     if notify or force_notify:
         pushed_any = False
-        if has_trade_events or force_notify:
+        if has_trade_events and not force_notify:
+            # 监控到交易异动时，按当前有异动的带单员逐人单独推送，不附带其他无动作带单员
+            active_trade_snaps = [
+                s
+                for s in snapshots
+                if not s.get("error")
+                and not s.get("baseline_init")
+                and (
+                    s.get("new_orders")
+                    or s.get("new_segments")
+                    or bool(
+                        (s.get("pos_diff") or {}).get("opened")
+                        or (s.get("pos_diff") or {}).get("closed")
+                        or (s.get("pos_diff") or {}).get("changed")
+                    )
+                )
+            ]
+            for s in active_trade_snaps:
+                pushed_any = True
+                _, one_title, one_md, one_url = build_trade_report(now_str, [s], force_notify=False)
+                channels = send_notifications(
+                    one_title,
+                    one_md,
+                    is_urgent=True,
+                    bark_link=one_url,
+                    bark_group="实时交易记录",
+                )
+                if channels:
+                    print(f"[NOTIFY-交易:{s['label']}] 推送成功: {', '.join(channels)}", flush=True)
+                else:
+                    print(f"[NOTIFY-交易:{s['label']}] 未检测到推送渠道环境变量。", flush=True)
+        elif force_notify:
             pushed_any = True
             channels = send_notifications(
                 trade_title,
@@ -1278,12 +1389,12 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
 
-    parser = argparse.ArgumentParser(description="熬鹰资本 & Btc星辰 币安带单实时监控")
+    parser = argparse.ArgumentParser(description="币安带单多交易员实时监控")
     parser.add_argument(
         "--traders",
         type=str,
-        default="aoying,xingchen",
-        help="要监控的交易员列表，逗号分隔（可选: aoying, xingchen）",
+        default=DEFAULT_TRADERS_STR,
+        help=f"要监控的交易员列表，逗号分隔（可选: {', '.join(TRADERS.keys())}）",
     )
     parser.add_argument(
         "--state-file",
