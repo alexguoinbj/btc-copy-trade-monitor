@@ -882,7 +882,22 @@ def build_trade_report(
                 s = new_segs[-1]
                 event_tags.append(f"{label}:平仓{s['symbol']}({fmt_u(s['closing_pnl'])})")
             else:
-                event_tags.append(f"{label}:持仓变动")
+                if pos_diff["opened"]:
+                    p = pos_diff["opened"][-1]
+                    side_ch = "多" if p.get("side") == "LONG" else ("空" if p.get("side") == "SHORT" else "")
+                    event_tags.append(f"{label}:新开{side_ch}{p['symbol']}")
+                elif pos_diff["closed"]:
+                    p = pos_diff["closed"][-1]
+                    side_ch = "多" if p.get("side") == "LONG" else ("空" if p.get("side") == "SHORT" else "")
+                    event_tags.append(f"{label}:平{side_ch}{p['symbol']}")
+                elif pos_diff["changed"]:
+                    p = pos_diff["changed"][-1]
+                    b_amt = abs(float(p.get("amount_before") or 0.0))
+                    a_amt = abs(float(p.get("amount_after") or 0.0))
+                    verb = "加仓" if a_amt > b_amt else "减仓"
+                    event_tags.append(f"{label}:{verb}{p['symbol']}")
+                else:
+                    event_tags.append(f"{label}:持仓变动")
 
     if has_events:
         title = "实时交易记录 | " + " / ".join(event_tags[:3])
@@ -930,9 +945,41 @@ def build_trade_report(
                 f"{len(snap['segments'])} 段历史仓位，下次轮询起推送增量异动）*"
             )
 
+        # 0. 本次公开持仓实时变动明细（公开持仓接口比成交记录快 1~2 分钟，明确标出具体哪个币新开/平仓/加减仓）
+        pos_diff = snap.get("pos_diff") or {"opened": [], "closed": [], "changed": []}
+        margin_bal = float(detail.get("margin_balance") or 0.0)
+        if not snap.get("baseline_init") and (pos_diff["opened"] or pos_diff["closed"] or pos_diff["changed"]):
+            md.append("- ⚡ **本次公开持仓实时变动**：")
+            for p in pos_diff["opened"]:
+                side_cn = "开多" if p.get("side") == "LONG" else ("开空" if p.get("side") == "SHORT" else p.get("side", ""))
+                icon = "🟢" if p.get("side") == "LONG" else "🔴"
+                p_lev = float(p["leverage"]) if str(p.get("leverage") or "").replace(".", "", 1).isdigit() else None
+                p_ratio = _fmt_pos_ratio(p.get("notional"), margin_bal, p_lev, f"实盘{p['leverage']}x" if p_lev else "")
+                p_ratio_part = f"（{p_ratio}）" if p_ratio else ""
+                md.append(
+                    f"  - {icon} **新{side_cn} `{p['symbol']}` {p['leverage']}x** ｜ 数量 `{p['amount']}` ｜ "
+                    f"开仓价 `{fmt_price(p['entry'])}` ｜ 仓位 **`{fmt_notional(p['notional'])}`**{p_ratio_part}"
+                )
+            for p in pos_diff["changed"]:
+                b_amt = abs(float(p.get("amount_before") or 0.0))
+                a_amt = abs(float(p.get("amount_after") or 0.0))
+                verb = "加仓" if a_amt > b_amt else "减仓"
+                icon = "📈" if a_amt > b_amt else "📉"
+                side_cn = "多单" if p.get("side") == "LONG" else ("空单" if p.get("side") == "SHORT" else p.get("side", ""))
+                md.append(
+                    f"  - {icon} **{verb} `{p['symbol']}` {side_cn} {p['leverage']}x** ｜ "
+                    f"数量 `{p['amount_before']}` → `{p['amount_after']}` ｜ 均价 `{fmt_price(p['entry'])}` ｜ "
+                    f"现仓位 **`{fmt_notional(p['notional'])}`**"
+                )
+            for p in pos_diff["closed"]:
+                side_cn = "多单" if p.get("side") == "LONG" else ("空单" if p.get("side") == "SHORT" else p.get("side", ""))
+                md.append(
+                    f"  - 🟡 **已平仓 `{p['symbol']}` {side_cn} {p['leverage']}x** ｜ 原数量 `{p['amount']}` ｜ "
+                    f"原开仓价 `{fmt_price(p['entry'])}` ｜ 原仓位 `{fmt_notional(p['notional'])}`"
+                )
+
         # 1. 本次增量新成交
         new_orders = snap["new_orders"]
-        margin_bal = float(detail.get("margin_balance") or 0.0)
         hist_segs = snap.get("segments") or []
         if new_orders:
             agg_list = aggregate_orders(new_orders)
