@@ -25,9 +25,9 @@ on:
         default: "25"
         type: string
       traders:
-        description: "监控对象（逗号分隔: aoying,xingchen,xianjige,fashao）"
+        description: "监控对象（逗号分隔: aoying,xingchen,xianjige,fashao,shuangfantian）"
         required: false
-        default: "aoying,xingchen,xianjige,fashao"
+        default: "aoying,xingchen,xianjige,fashao,shuangfantian"
         type: string
 
 permissions:
@@ -83,15 +83,15 @@ jobs:
           BARK_CALL: ${{ secrets.BARK_CALL }}
         run: |
           mkdir -p .monitor_state
-          DEFAULT_TRADERS="aoying,xingchen,xianjige,fashao"
+          DEFAULT_TRADERS="aoying,xingchen,xianjige,fashao,shuangfantian"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_notify }}" = "true" ]; then
-            TRADERS="${{ inputs.traders || 'aoying,xingchen,xianjige,fashao' }}"
+            TRADERS="${{ inputs.traders || 'aoying,xingchen,xianjige,fashao,shuangfantian' }}"
             LOOPS="${{ inputs.loops || '1' }}"
             INTERVAL="${{ inputs.interval || '25' }}"
             python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
           else
             # 所有定时巡检（含 Cloudflare Worker 触发）统一以 GitHub 仓库的 DEFAULT_TRADERS 为准，以后增减名单无需再改 Cloudflare
-            python scripts/monitor_copy_trade.py --traders "$DEFAULT_TRADERS" --notify --loops 8 --interval 26
+            python scripts/monitor_copy_trade.py --traders "$DEFAULT_TRADERS" --notify --loops 7 --interval 26
           fi
 
       - name: Save deduplication state

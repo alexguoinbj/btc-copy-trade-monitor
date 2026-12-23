@@ -81,9 +81,19 @@ TRADERS: dict[str, dict[str, Any]] = {
         "tp_pct": 0.02,
         "sl_pct": 0.06,
     },
+    "shuangfantian": {
+        "key": "shuangfantian",
+        "label": "爽翻天",
+        "pid": "5170016259600335617",
+        "mode": "futures",
+        "square_username": "Square-Creator-7ce9d5cc2d7c1",
+        "square_uid": "jkAMVHR4ct8ky82F0Z0VeA",
+        "tp_pct": 0.015,
+        "sl_pct": 0.05,
+    },
 }
 
-DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao"
+DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao,shuangfantian"
 
 
 def bj_now() -> datetime:
@@ -459,6 +469,9 @@ class BinanceCopyTradeClient:
             title = (c.get("title") or "").strip()
             raw_body = (c.get("bodyTextOnly") or c.get("body") or "").strip()
             clean_body = " ".join(raw_body.split())
+            # 过滤币安系统自动生成的晒单模板帖（避免每笔交易在交易记录和广场里重复刷屏）
+            if not title and clean_body.startswith("我刚刚完成了一笔新交易"):
+                continue
             images = c.get("imageList") or []
             web_link = c.get("webLink") or f"https://www.binance.com/zh-CN/square/post/{post_id}"
             posts.append(
