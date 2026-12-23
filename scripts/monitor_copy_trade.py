@@ -1244,7 +1244,15 @@ def run_once(
         prev = traders_state.get(tk)
 
         now_ms = int(time.time() * 1000)
+        now_sec = now_ms // 1000
         fresh_cutoff_ms = now_ms - 24 * 3600 * 1000
+        cooldown_sec = int(os.getenv("ALERT_COOLDOWN_SEC", "600") or "600")
+        prev_cooldowns: dict[str, int] = {
+            k: int(v)
+            for k, v in ((prev.get("alert_cooldowns") if prev else None) or {}).items()
+            if now_sec - int(v) < 86400
+        }
+        updated_cooldowns = dict(prev_cooldowns)
 
         if prev is None:
             baseline_init = True
@@ -1257,15 +1265,49 @@ def run_once(
             prev_seg_ids = set(prev.get("segment_ids") or [])
             prev_positions = prev.get("positions") or []
 
-            new_orders = [
+            raw_new_orders = [
                 o for o in orders
                 if o["key"] not in prev_order_keys and int(o.get("order_time") or 0) >= fresh_cutoff_ms
             ]
+            # 同币种同方向动作（如连续分批平多/平空/网格加仓）在冷却窗口内只推首次，避免拆单刷屏轰炸
+            new_orders = []
+            suppressed_order_cnt = 0
+            triggered_order_keys: set[str] = set()
+            for o in raw_new_orders:
+                ck = f"ord|{o['symbol']}|{o['action']}"
+                if ck in triggered_order_keys or (now_sec - prev_cooldowns.get(ck, 0) >= cooldown_sec):
+                    new_orders.append(o)
+                    triggered_order_keys.add(ck)
+                else:
+                    suppressed_order_cnt += 1
+            for ck in triggered_order_keys:
+                updated_cooldowns[ck] = now_sec
+            if suppressed_order_cnt:
+                print(
+                    f"[THROTTLE] {label} 冷却窗口({cooldown_sec}s)内合并静默了 {suppressed_order_cnt} 笔连续同向拆单。",
+                    flush=True,
+                )
+
             new_segments = [
                 s for s in segments
                 if s["id"] not in prev_seg_ids and int(s.get("closed_ms") or 0) >= fresh_cutoff_ms
             ]
-            pos_diff = diff_positions(prev_positions, positions)
+            raw_pos_diff = diff_positions(prev_positions, positions)
+            # 公开持仓的连续加减仓同样走冷却防刷屏；全新开仓(opened)与彻底清仓(closed)永不静默
+            filtered_changed = []
+            for p in raw_pos_diff["changed"]:
+                b_amt = abs(float(p.get("amount_before") or 0.0))
+                a_amt = abs(float(p.get("amount_after") or 0.0))
+                verb = "add" if a_amt > b_amt else "reduce"
+                ck = f"pos|{p['symbol']}|{p.get('side', '')}|{verb}"
+                if now_sec - prev_cooldowns.get(ck, 0) >= cooldown_sec:
+                    filtered_changed.append(p)
+                    updated_cooldowns[ck] = now_sec
+            pos_diff = {
+                "opened": raw_pos_diff["opened"],
+                "closed": raw_pos_diff["closed"],
+                "changed": filtered_changed,
+            }
 
         # 广场帖子双重防误报：
         # 1. 首次建基线不推送；
@@ -1304,6 +1346,7 @@ def run_once(
             "segment_ids": merged_seg_ids[-300:],
             "post_ids": merged_post_ids[-200:],
             "last_post_ms": max(prev_last_post_ms, cur_max_post_ms),
+            "alert_cooldowns": updated_cooldowns,
         }
 
         snapshots.append(
