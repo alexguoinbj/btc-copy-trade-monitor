@@ -50,6 +50,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "aoying": {
         "key": "aoying",
         "label": "熬鹰资本",
+        "tier": "🥇A级",
         "pid": "5075281354358777856",
         "mode": "futures",
         "square_username": "god_of_trader_tony",
@@ -60,6 +61,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "xingchen": {
         "key": "xingchen",
         "label": "Btc星辰",
+        "tier": "❌D级",
         "pid": "4751838302089254401",
         "mode": "futures",
         "square_username": "btc7873",
@@ -68,6 +70,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "xianjige": {
         "key": "xianjige",
         "label": "先及格",
+        "tier": "👑S级",
         "pid": "5279472349303626752",
         "mode": "futures",
         "tp_pct": 0.02,
@@ -76,6 +79,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "fashao": {
         "key": "fashao",
         "label": "发烧好了呢",
+        "tier": "🥇A级",
         "pid": "5271501457743196416",
         "mode": "futures",
         "tp_pct": 0.02,
@@ -84,6 +88,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "shuangfantian": {
         "key": "shuangfantian",
         "label": "爽翻天",
+        "tier": "❌D级",
         "pid": "5170016259600335617",
         "mode": "futures",
         "square_username": "Square-Creator-7ce9d5cc2d7c1",
@@ -94,6 +99,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "minhang": {
         "key": "minhang",
         "label": "敏航量化基金",
+        "tier": "🥈B级",
         "pid": "5341103471872612097",
         "mode": "futures",
         "square_username": "Square-Creator-19b7636ffacc0",
@@ -104,6 +110,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "hongmo": {
         "key": "hongmo",
         "label": "红魔禁地封印",
+        "tier": "🥇A级",
         "pid": "5341123433699765761",
         "mode": "futures",
         "square_username": "Square-Creator-ae2e3568530a0",
@@ -114,6 +121,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "jianbin": {
         "key": "jianbin",
         "label": "建斌论坛",
+        "tier": "🥉C级",
         "pid": "5341106085177484800",
         "mode": "futures",
         "square_username": "Square-Creator-0775c4480df07",
@@ -889,6 +897,8 @@ def build_trade_report(
         if snap.get("error") or snap.get("baseline_init"):
             continue
         label = snap["label"]
+        tier = TRADERS.get(snap["key"], {}).get("tier", "")
+        t_label = f"[{tier}]{label}" if tier else label
         new_orders = snap["new_orders"]
         new_segs = snap["new_segments"]
         pos_diff = snap["pos_diff"]
@@ -907,27 +917,27 @@ def build_trade_report(
                 size_tag = f"{fmt_notional(top['total_notional']).replace(' ', '')}"
                 if ratio_s:
                     size_tag += f"/{ratio_s}"
-                event_tags.append(f"{label}:{top['action']}{top['symbol']}({size_tag})")
+                event_tags.append(f"{t_label}:{top['action']}{top['symbol']}({size_tag})")
             elif new_segs:
                 s = new_segs[-1]
-                event_tags.append(f"{label}:平仓{s['symbol']}({fmt_u(s['closing_pnl'])})")
+                event_tags.append(f"{t_label}:平仓{s['symbol']}({fmt_u(s['closing_pnl'])})")
             else:
                 if pos_diff["opened"]:
                     p = pos_diff["opened"][-1]
                     side_ch = "多" if p.get("side") == "LONG" else ("空" if p.get("side") == "SHORT" else "")
-                    event_tags.append(f"{label}:新开{side_ch}{p['symbol']}")
+                    event_tags.append(f"{t_label}:新开{side_ch}{p['symbol']}")
                 elif pos_diff["closed"]:
                     p = pos_diff["closed"][-1]
                     side_ch = "多" if p.get("side") == "LONG" else ("空" if p.get("side") == "SHORT" else "")
-                    event_tags.append(f"{label}:平{side_ch}{p['symbol']}")
+                    event_tags.append(f"{t_label}:平{side_ch}{p['symbol']}")
                 elif pos_diff["changed"]:
                     p = pos_diff["changed"][-1]
                     b_amt = abs(float(p.get("amount_before") or 0.0))
                     a_amt = abs(float(p.get("amount_after") or 0.0))
                     verb = "加仓" if a_amt > b_amt else "减仓"
-                    event_tags.append(f"{label}:{verb}{p['symbol']}")
+                    event_tags.append(f"{t_label}:{verb}{p['symbol']}")
                 else:
-                    event_tags.append(f"{label}:持仓变动")
+                    event_tags.append(f"{t_label}:持仓变动")
 
     if has_events:
         title = "实时交易记录 | " + " / ".join(event_tags[:3])
@@ -961,8 +971,10 @@ def build_trade_report(
             continue
 
         detail = snap["detail"]
+        tier = TRADERS.get(snap["key"], {}).get("tier", "")
+        tier_badge = f"【{tier}】" if tier else ""
         vis_txt = "🟢 公开持仓" if detail["position_show"] else "🔒 隐藏持仓(成交追踪)"
-        md.append(f"### 👤 [{label}]({link})（{mode_tag}｜{vis_txt}）")
+        md.append(f"### 👤 [{label}]({link}){tier_badge}（{mode_tag}｜{vis_txt}）")
         bal_label = "带单余额" if mode == "spot" else "带单保证金"
         md.append(
             f"- **{bal_label}**：`{fmt_notional(detail['margin_balance'])}` ｜ "
@@ -1154,7 +1166,9 @@ def build_square_report(
         new_posts = snap.get("new_posts") or []
         if new_posts:
             has_events = True
-            event_tags.append(f"{snap['label']}:{len(new_posts)}条新帖")
+            tier = TRADERS.get(snap["key"], {}).get("tier", "")
+            t_label = f"[{tier}]{snap['label']}" if tier else snap["label"]
+            event_tags.append(f"{t_label}:{len(new_posts)}条新帖")
             if not primary_url:
                 primary_url = new_posts[-1]["web_link"]
 
@@ -1183,7 +1197,9 @@ def build_square_report(
             md.append(f"- 错误详情：`{snap['error']}`")
             continue
 
-        md.append(f"### 👤 [{label}]({profile_link})")
+        tier = TRADERS.get(snap["key"], {}).get("tier", "")
+        tier_badge = f"【{tier}】" if tier else ""
+        md.append(f"### 👤 [{label}]({profile_link}){tier_badge}")
         new_posts = snap.get("new_posts") or []
         if new_posts:
             md.append(f"- 🔥 **新增发帖（{len(new_posts)} 条）**：")
