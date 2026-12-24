@@ -800,7 +800,6 @@ def send_notifications(
                 "body": _strip_markdown(markdown_body),
                 "group": bark_group or "实时交易记录",
                 "level": bark_level,
-                "url": bark_link or "https://www.binance.com/zh-CN/copy-trading/lead-details/5075281354358777856",
             }
             if is_urgent and os.getenv("BARK_CALL", "").strip() == "1":
                 payload["call"] = "1"
@@ -882,6 +881,12 @@ def _fmt_ratio_short(notional: float | str | None, margin_balance: float | str |
     return f"{ratio:.1f}x" if ratio >= 10 else f"{ratio:.2f}x"
 
 
+def _short_tier(trader_key: str) -> str:
+    """将级别简化为紧凑格式（如 '🥈B级' -> '🥈B'）。"""
+    tier = TRADERS.get(trader_key, {}).get("tier", "")
+    return tier.rstrip("级") if tier else ""
+
+
 def build_trade_report(
     now_str: str,
     snapshots: list[dict[str, Any]],
@@ -892,13 +897,14 @@ def build_trade_report(
     event_snaps: list[dict[str, Any]] = []
     has_events = False
     primary_url = ""
+    event_time_str = now_str[5:]  # MM-DD HH:MM:SS
 
     for snap in snapshots:
         if snap.get("error") or snap.get("baseline_init"):
             continue
         label = snap["label"]
-        tier = TRADERS.get(snap["key"], {}).get("tier", "")
-        t_label = f"[{tier}]{label}" if tier else label
+        tier_s = _short_tier(snap["key"])
+        t_label = f"{tier_s} {label}" if tier_s else label
         new_orders = snap["new_orders"]
         new_segs = snap["new_segments"]
         pos_diff = snap["pos_diff"]
@@ -912,15 +918,14 @@ def build_trade_report(
             if new_orders:
                 agg = aggregate_orders(new_orders)
                 top = agg[-1]
-                bal = float((snap.get("detail") or {}).get("margin_balance") or 0.0)
-                ratio_s = _fmt_ratio_short(top["total_notional"], bal)
-                size_tag = f"{fmt_notional(top['total_notional']).replace(' ', '')}"
-                if ratio_s:
-                    size_tag += f"/{ratio_s}"
-                event_tags.append(f"{t_label}:{top['action']}{top['symbol']}({size_tag})")
+                if top.get("last_time_bj"):
+                    event_time_str = top["last_time_bj"][5:]
+                event_tags.append(f"{t_label}:{top['action']}{top['symbol']}")
             elif new_segs:
                 s = new_segs[-1]
-                event_tags.append(f"{t_label}:平仓{s['symbol']}({fmt_u(s['closing_pnl'])})")
+                if s.get("closed_bj"):
+                    event_time_str = s["closed_bj"][5:]
+                event_tags.append(f"{t_label}:平仓{s['symbol']}")
             else:
                 if pos_diff["opened"]:
                     p = pos_diff["opened"][-1]
@@ -940,11 +945,11 @@ def build_trade_report(
                     event_tags.append(f"{t_label}:持仓变动")
 
     if has_events:
-        title = "实时交易记录 | " + " / ".join(event_tags[:3])
+        title = f"{' / '.join(event_tags[:3])} 时间 {event_time_str}"
     elif force_notify:
-        title = f"实时交易记录 ({now_str[5:16]})"
+        title = f"实时交易记录 时间 {now_str[5:]}"
     else:
-        title = f"实时交易记录·巡检无新动作 ({now_str[5:16]})"
+        title = f"实时交易记录·巡检无新动作 时间 {now_str[5:]}"
 
     md: list[str] = [f"## 🦅 实时交易记录（北京时间 `{now_str}`）"]
 
@@ -991,6 +996,7 @@ def build_trade_report(
         pos_diff = snap.get("pos_diff") or {"opened": [], "closed": [], "changed": []}
         margin_bal = float(detail.get("margin_balance") or 0.0)
         if not snap.get("baseline_init") and (pos_diff["opened"] or pos_diff["closed"] or pos_diff["changed"]):
+            md.append("")
             md.append("- ⚡ **本次公开持仓实时变动**：")
             for p in pos_diff["opened"]:
                 side_cn = "开多" if p.get("side") == "LONG" else ("开空" if p.get("side") == "SHORT" else p.get("side", ""))
@@ -1025,6 +1031,7 @@ def build_trade_report(
         hist_segs = snap.get("segments") or []
         if new_orders:
             agg_list = aggregate_orders(new_orders)
+            md.append("")
             md.append(f"- 🔥 **新增实时成交（共 {len(new_orders)} 笔拆单，聚合为 {len(agg_list)} 组动作）**：")
             for g in agg_list:
                 icon = "🟢" if ("开多" in g["action"] or "买入" in g["action"]) else ("🔴" if ("开空" in g["action"] or "卖出" in g["action"]) else "🟡")
@@ -1071,6 +1078,7 @@ def build_trade_report(
         # 2. 本次新增已平仓结算段（仅合约）
         new_segs = snap["new_segments"]
         if new_segs:
+            md.append("")
             md.append(f"- 🏁 **新增完整平仓结算（{len(new_segs)} 段）**：")
             for s in new_segs:
                 side_cn = "做多" if s["side"].lower() == "long" else "做空"
@@ -1085,6 +1093,7 @@ def build_trade_report(
                 )
 
         # 3. 持仓/资产偏好快照
+        md.append("")
         if mode == "spot":
             holdings_cnt = detail.get("num_of_holdings", 0)
             prefs = snap.get("coin_pref") or []
@@ -1128,6 +1137,7 @@ def build_trade_report(
         # 4. 最近历史参考
         if not new_orders and snap["orders"]:
             recent_agg = aggregate_orders(snap["orders"][-15:])[-3:]
+            md.append("")
             md.append("- 🕒 **最近成交回顾**：")
             for g in reversed(recent_agg):
                 pnl_part = f" (盈亏 `{fmt_u(g['total_pnl'])}`)" if abs(g["total_pnl"]) > 1e-6 else ""
@@ -1141,6 +1151,7 @@ def build_trade_report(
         if not new_segs and snap["segments"]:
             last_s = snap["segments"][-1]
             side_cn = "做多" if last_s["side"].lower() == "long" else "做空"
+            md.append("")
             md.append(
                 f"- 📊 **最近一笔结清仓位**：`{last_s['closed_bj']}` `{last_s['symbol']}` {side_cn} {last_s['leverage']}x "
                 f"｜ `{fmt_price(last_s['avg_cost'])}` → `{fmt_price(last_s['avg_close_price'])}` "
@@ -1160,24 +1171,27 @@ def build_square_report(
     has_events = False
     primary_url = ""
 
+    event_time_str = now_str[5:]
     for snap in snapshots:
         if snap.get("error"):
             continue
         new_posts = snap.get("new_posts") or []
         if new_posts:
             has_events = True
-            tier = TRADERS.get(snap["key"], {}).get("tier", "")
-            t_label = f"[{tier}]{snap['label']}" if tier else snap["label"]
+            tier_s = _short_tier(snap["key"])
+            t_label = f"{tier_s} {snap['label']}" if tier_s else snap["label"]
+            if new_posts[-1].get("time_bj"):
+                event_time_str = new_posts[-1]["time_bj"][5:]
             event_tags.append(f"{t_label}:{len(new_posts)}条新帖")
             if not primary_url:
                 primary_url = new_posts[-1]["web_link"]
 
     if has_events:
-        title = "广场发言记录 | " + " / ".join(event_tags[:3])
+        title = f"{' / '.join(event_tags[:3])} 时间 {event_time_str}"
     elif force_notify:
-        title = f"广场发言记录 ({now_str[5:16]})"
+        title = f"广场发言记录 时间 {now_str[5:]}"
     else:
-        title = f"广场发言记录·巡检无新帖 ({now_str[5:16]})"
+        title = f"广场发言记录·巡检无新帖 时间 {now_str[5:]}"
 
     md: list[str] = [f"## 💬 广场发言记录（北京时间 `{now_str}`）"]
 
