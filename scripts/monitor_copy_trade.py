@@ -951,22 +951,17 @@ def build_trade_report(
     else:
         title = f"实时交易记录·巡检无新动作 时间 {now_str[5:]}"
 
-    md: list[str] = [f"## 🦅 实时交易记录（北京时间 `{now_str}`）"]
+    md: list[str] = [] if has_events else [f"## 🦅 实时交易记录（北京时间 `{now_str}`）"]
 
     # 发生真实交易异动时仅展示有异动的当前带单员；强制查盘或无异动日志打印时展示全部带单员
     target_snaps = event_snaps if (has_events and not force_notify) else snapshots
 
     for idx, snap in enumerate(target_snaps):
         label = snap["label"]
-        pid = snap["pid"]
         mode = snap.get("mode", "futures")
-        link = (
-            f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}?isSpot=true"
-            if mode == "spot"
-            else f"https://www.binance.com/zh-CN/copy-trading/lead-details/{pid}"
-        )
         mode_tag = "现货带单" if mode == "spot" else "合约带单"
-        md.append("")
+        if md:
+            md.append("")
         if idx > 0:
             md.append("---")
             md.append("")
@@ -976,15 +971,9 @@ def build_trade_report(
             continue
 
         detail = snap["detail"]
-        tier = TRADERS.get(snap["key"], {}).get("tier", "")
-        tier_badge = f"【{tier}】" if tier else ""
-        vis_txt = "🟢 公开持仓" if detail["position_show"] else "🔒 隐藏持仓(成交追踪)"
-        md.append(f"### 👤 [{label}]({link}){tier_badge}（{mode_tag}｜{vis_txt}）")
-        bal_label = "带单余额" if mode == "spot" else "带单保证金"
-        md.append(
-            f"- **{bal_label}**：`{fmt_notional(detail['margin_balance'])}` ｜ "
-            f"**跟单总规模(AUM)**：`{fmt_notional(detail['aum_amount'])}`"
-        )
+        if len(target_snaps) > 1:
+            tier_s = _short_tier(snap["key"])
+            md.append(f"### {tier_s} {label}".strip())
 
         if snap.get("baseline_init"):
             md.append(
