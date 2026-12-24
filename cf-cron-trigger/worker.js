@@ -32,8 +32,8 @@ export default {
       dispatchWorkflow(env, "alexguoinbj/btc-copy-trade-monitor", "copy_trade_monitor.yml", {
         force_notify: "false",
         loops: "7",
-        interval: "26",
-        traders: "aoying,xingchen,xianjige,fashao,shuangfantian",
+        interval: "24",
+        traders: "aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin",
       }),
     ];
 

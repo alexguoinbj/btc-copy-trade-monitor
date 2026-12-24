@@ -91,9 +91,39 @@ TRADERS: dict[str, dict[str, Any]] = {
         "tp_pct": 0.015,
         "sl_pct": 0.05,
     },
+    "minhang": {
+        "key": "minhang",
+        "label": "敏航量化基金",
+        "pid": "5341103471872612097",
+        "mode": "futures",
+        "square_username": "Square-Creator-19b7636ffacc0",
+        "square_uid": "d3tLwANAXVWEMPvsrfHdBg",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
+    "hongmo": {
+        "key": "hongmo",
+        "label": "红魔禁地封印",
+        "pid": "5341123433699765761",
+        "mode": "futures",
+        "square_username": "Square-Creator-ae2e3568530a0",
+        "square_uid": "ZSUhwhZ-LjtsdyEpHFapug",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
+    "jianbin": {
+        "key": "jianbin",
+        "label": "建斌论坛",
+        "pid": "5341106085177484800",
+        "mode": "futures",
+        "square_username": "Square-Creator-0775c4480df07",
+        "square_uid": "CDbj_9Q8gFN_M8mibgu5jA",
+        "tp_pct": 0.02,
+        "sl_pct": 0.06,
+    },
 }
 
-DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao,shuangfantian"
+DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin"
 
 
 def bj_now() -> datetime:
