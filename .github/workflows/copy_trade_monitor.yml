@@ -25,9 +25,9 @@ on:
         default: "25"
         type: string
       traders:
-        description: "监控对象（逗号分隔: aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin）"
+        description: "监控对象（逗号分隔: aoying,xingchen,xianjige,fashao,minhang,hongmo,jianbin）"
         required: false
-        default: "aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin"
+        default: "aoying,xingchen,xianjige,fashao,minhang,hongmo,jianbin"
         type: string
 
 permissions:
@@ -83,9 +83,9 @@ jobs:
           BARK_CALL: ${{ secrets.BARK_CALL }}
         run: |
           mkdir -p .monitor_state
-          DEFAULT_TRADERS="aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin"
+          DEFAULT_TRADERS="aoying,xingchen,xianjige,fashao,minhang,hongmo,jianbin"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_notify }}" = "true" ]; then
-            TRADERS="${{ inputs.traders || 'aoying,xingchen,xianjige,fashao,shuangfantian,minhang,hongmo,jianbin' }}"
+            TRADERS="${{ inputs.traders || 'aoying,xingchen,xianjige,fashao,minhang,hongmo,jianbin' }}"
             LOOPS="${{ inputs.loops || '1' }}"
             INTERVAL="${{ inputs.interval || '24' }}"
             python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
