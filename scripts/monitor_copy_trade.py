@@ -50,7 +50,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "aoying": {
         "key": "aoying",
         "label": "熬鹰资本",
-        "tier": "🥇A级",
+        "tier": "👑S级",
         "pid": "5075281354358777856",
         "mode": "futures",
         "square_username": "god_of_trader_tony",
@@ -61,7 +61,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "xingchen": {
         "key": "xingchen",
         "label": "Btc星辰",
-        "tier": "❌D级",
+        "tier": "🥈B级",
         "pid": "4751838302089254401",
         "mode": "futures",
         "square_username": "btc7873",
@@ -70,7 +70,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "xianjige": {
         "key": "xianjige",
         "label": "先及格",
-        "tier": "👑S级",
+        "tier": "🥇A级",
         "pid": "5279472349303626752",
         "mode": "futures",
         "tp_pct": 0.02,
@@ -88,7 +88,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "minhang": {
         "key": "minhang",
         "label": "敏航量化基金",
-        "tier": "🥈B级",
+        "tier": "🥉C级",
         "pid": "5341103471872612097",
         "mode": "futures",
         "square_username": "Square-Creator-19b7636ffacc0",
@@ -99,7 +99,7 @@ TRADERS: dict[str, dict[str, Any]] = {
     "hongmo": {
         "key": "hongmo",
         "label": "红魔禁地封印",
-        "tier": "🥇A级",
+        "tier": "👑S级",
         "pid": "5341123433699765761",
         "mode": "futures",
         "square_username": "Square-Creator-ae2e3568530a0",
