@@ -107,20 +107,9 @@ TRADERS: dict[str, dict[str, Any]] = {
         "tp_pct": 0.02,
         "sl_pct": 0.06,
     },
-    "jianbin": {
-        "key": "jianbin",
-        "label": "建斌论坛",
-        "tier": "🥉C级",
-        "pid": "5341106085177484800",
-        "mode": "futures",
-        "square_username": "Square-Creator-0775c4480df07",
-        "square_uid": "CDbj_9Q8gFN_M8mibgu5jA",
-        "tp_pct": 0.02,
-        "sl_pct": 0.06,
-    },
 }
 
-DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao,minhang,hongmo,jianbin"
+DEFAULT_TRADERS_STR = "aoying,xingchen,xianjige,fashao,minhang,hongmo"
 
 
 def bj_now() -> datetime:
