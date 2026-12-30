@@ -33,7 +33,7 @@ export default {
         force_notify: "false",
         loops: "11",
         interval: "15",
-        traders: "aoying,xingchen,xianjige,fashao,minhang,hongmo",
+        traders: "aoying,xingchen,xianjige,fashao,minhang,hongmo,liuyuan",
       }),
     ];
 
