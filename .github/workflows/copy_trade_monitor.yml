@@ -15,14 +15,14 @@ on:
         default: true
         type: boolean
       loops:
-        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 7 即约每 35 秒 1 次且不超时）"
+        description: "单次运行轮询次数（手动测推用 1；外部每 5 分钟定时调用传 11 即约每 22 秒 1 次且不超时）"
         required: false
         default: "1"
         type: string
       interval:
-        description: "多轮巡检间隔秒数（默认 25 秒，保证 7 轮在 4 分 30 秒内收工不积压）"
+        description: "多轮巡检间隔秒数（默认 15 秒，保证 11 轮在 4 分 15 秒左右收工不积压）"
         required: false
-        default: "25"
+        default: "15"
         type: string
       traders:
         description: "监控对象（逗号分隔: aoying,xingchen,xianjige,fashao,minhang,hongmo）"
@@ -87,11 +87,11 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_notify }}" = "true" ]; then
             TRADERS="${{ inputs.traders || 'aoying,xingchen,xianjige,fashao,minhang,hongmo' }}"
             LOOPS="${{ inputs.loops || '1' }}"
-            INTERVAL="${{ inputs.interval || '24' }}"
+            INTERVAL="${{ inputs.interval || '15' }}"
             python scripts/monitor_copy_trade.py --traders "$TRADERS" --notify --force-notify --loops "$LOOPS" --interval "$INTERVAL"
           else
             # 所有定时巡检（含 Cloudflare Worker 触发）统一以 GitHub 仓库的 DEFAULT_TRADERS 为准，以后增减名单无需再改 Cloudflare
-            python scripts/monitor_copy_trade.py --traders "$DEFAULT_TRADERS" --notify --loops 7 --interval 24
+            python scripts/monitor_copy_trade.py --traders "$DEFAULT_TRADERS" --notify --loops 11 --interval 15
           fi
 
       - name: Save deduplication state

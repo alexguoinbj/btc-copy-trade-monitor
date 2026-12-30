@@ -31,8 +31,8 @@ export default {
     const tasks = [
       dispatchWorkflow(env, "alexguoinbj/btc-copy-trade-monitor", "copy_trade_monitor.yml", {
         force_notify: "false",
-        loops: "7",
-        interval: "24",
+        loops: "11",
+        interval: "15",
         traders: "aoying,xingchen,xianjige,fashao,minhang,hongmo",
       }),
     ];
